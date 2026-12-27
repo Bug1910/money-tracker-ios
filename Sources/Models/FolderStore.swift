@@ -6,23 +6,55 @@
 //    再嘗試追加到雲端資料夾的 entries.json；寫失敗（沒選資料夾、雲端沒同步）佇列不動，下次開 App／讀取時自動重試，所以資料不會丟。
 //    寫入以 id 去重，重複補寫不會記兩次。
 // 4. 刪除／復原：只動「還沒被電腦配對」的筆；寫入全部排在同一條序列佇列，不會互相踩。
+// 5. 資料來源兩種（v7）：資料夾模式（選一個資料夾）或檔案模式（snapshot.json 與 entries.json 各選一次）。
+//    實機發現有些雲端硬碟在選擇器裡不能選資料夾，所以加檔案模式；檔案模式下 App 不能自己在旁邊建新檔，entries.json 要電腦端先建好。
 // 出錯時把系統錯誤原文（domain／code／說明）放在設定頁，方便實機除錯。
 import Foundation
 
 enum FolderError: LocalizedError {
     case noFolder
     case notArray
+    case wrongEntriesName
 
     var errorDescription: String? {
         switch self {
         case .noFolder: return "尚未選擇資料夾"
         case .notArray: return "entries.json 內容不是陣列，未寫入"
+        case .wrongEntriesName: return "請選取名稱為 entries.json 的檔案"
         }
     }
 }
 
+/// 資料來源。資料夾模式：選一個資料夾，裡面有 snapshot.json 與 entries.json。
+/// 檔案模式（v7）：兩個檔各選一次。有些雲端硬碟在系統選擇器裡不提供選資料夾（顯示成灰色），只能選檔案。
+struct Source {
+    /// 要開存取權限的網址：資料夾模式是那個資料夾；檔案模式是選到的檔案本身
+    let scoped: [URL]
+    let snapshotURL: URL
+    /// 檔案模式還沒選記帳檔時是 nil（記帳先留在手機佇列）
+    let entriesURL: URL?
+    let isFile: Bool
+
+    var label: String {
+        return isFile ? snapshotURL.lastPathComponent : scoped[0].lastPathComponent
+    }
+
+    /// 開啟存取權限；回傳真的開成功的那些，做完交給 end 關掉
+    func begin() -> [URL] {
+        return scoped.filter { (u: URL) -> Bool in u.startAccessingSecurityScopedResource() }
+    }
+
+    static func end(_ started: [URL]) {
+        for u in started { u.stopAccessingSecurityScopedResource() }
+    }
+}
+
 final class FolderStore: ObservableObject {
+    /// 資料夾模式＝資料夾名稱；檔案模式＝資料檔檔名。nil ＝還沒選
     @Published var folderName: String?
+    /// true ＝檔案模式（資料檔與記帳檔各選一次）
+    @Published var fileMode = false
+    @Published var entriesFileName: String?
     @Published var snapshot: Snapshot?
     @Published var readAt: Date?
     /// entries.json 目前的內容
@@ -38,13 +70,17 @@ final class FolderStore: ObservableObject {
     @Published var busy = false
 
     private let bookmarkKey = "folderBookmark"
+    private let snapshotFileKey = "snapshotFileBookmark"
+    private let entriesFileKey = "entriesFileBookmark"
     /// 所有讀寫資料夾的動作都排這條序列佇列，避免同時改同一個檔
     private let ioQueue = DispatchQueue(label: "app.folder.io", qos: .userInitiated)
     private var flushing = false
 
     init() {
-        if let url = try? resolveFolder() {
-            folderName = url.lastPathComponent
+        if let src = try? resolveSource() {
+            folderName = src.label
+            fileMode = src.isFile
+            entriesFileName = src.isFile ? src.entriesURL?.lastPathComponent : nil
         }
         pending = FolderStore.loadPending()
     }
@@ -68,6 +104,11 @@ final class FolderStore: ObservableObject {
             // iOS 的 bookmark 不需要 .withSecurityScope（那是 macOS 專用）
             let data = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
             UserDefaults.standard.set(data, forKey: bookmarkKey)
+            // 選了資料夾就回到資料夾模式，檔案模式記的兩個檔作廢
+            UserDefaults.standard.removeObject(forKey: snapshotFileKey)
+            UserDefaults.standard.removeObject(forKey: entriesFileKey)
+            fileMode = false
+            entriesFileName = nil
             folderName = url.lastPathComponent
             snapshot = nil
             readAt = nil
@@ -80,9 +121,52 @@ final class FolderStore: ObservableObject {
         reload()
     }
 
-    private func resolveFolder() throws -> URL {
-        guard let data = UserDefaults.standard.data(forKey: bookmarkKey) else {
-            throw FolderError.noFolder
+    /// 檔案模式：選資料檔（snapshot.json）。選了就進檔案模式，原本記的資料夾作廢。
+    func setSnapshotFile(_ url: URL) {
+        let ok = url.startAccessingSecurityScopedResource()
+        defer { if ok { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            UserDefaults.standard.set(data, forKey: snapshotFileKey)
+            UserDefaults.standard.removeObject(forKey: bookmarkKey)
+            folderName = url.lastPathComponent
+            fileMode = true
+            snapshot = nil
+            readAt = nil
+            AppLog.write("選擇資料檔")
+            showInfo("已選擇資料檔")
+        } catch {
+            showError(error)
+            return
+        }
+        reload()
+    }
+
+    /// 檔案模式：選記帳檔（entries.json，電腦端先建好）。檔名不對就不收，避免寫進別的檔。
+    func setEntriesFile(_ url: URL) {
+        if url.lastPathComponent != "entries.json" {
+            showError(FolderError.wrongEntriesName)
+            return
+        }
+        let ok = url.startAccessingSecurityScopedResource()
+        defer { if ok { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            UserDefaults.standard.set(data, forKey: entriesFileKey)
+            entriesFileName = url.lastPathComponent
+            AppLog.write("選擇記帳檔")
+            showInfo("已選擇記帳檔")
+        } catch {
+            showError(error)
+            return
+        }
+        if fileMode { reload() }
+    }
+
+    /// 把存起來的 bookmark 換回網址；沒存過回 nil
+    private func resolveBookmark(_ key: String) throws -> URL? {
+        guard let data = UserDefaults.standard.data(forKey: key) else {
+            return nil
         }
         var stale = false
         let url = try URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
@@ -91,21 +175,49 @@ final class FolderStore: ObservableObject {
             let ok = url.startAccessingSecurityScopedResource()
             defer { if ok { url.stopAccessingSecurityScopedResource() } }
             if let fresh = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
-                UserDefaults.standard.set(fresh, forKey: bookmarkKey)
+                UserDefaults.standard.set(fresh, forKey: key)
             }
         }
         return url
+    }
+
+    /// 有選資料檔就是檔案模式，否則看有沒有選資料夾
+    private func resolveSource() throws -> Source {
+        if let fileURL = try resolveBookmark(snapshotFileKey) {
+            var entriesURL: URL? = nil
+            do {
+                entriesURL = try resolveBookmark(entriesFileKey)
+            } catch {
+                // 記帳檔的 bookmark 壞了：資料檔照讀，記帳先留在手機佇列
+                entriesURL = nil
+            }
+            var scoped: [URL] = [fileURL]
+            if let e = entriesURL { scoped.append(e) }
+            return Source(scoped: scoped, snapshotURL: fileURL, entriesURL: entriesURL, isFile: true)
+        }
+        guard let folder = try resolveBookmark(bookmarkKey) else {
+            throw FolderError.noFolder
+        }
+        return Source(
+            scoped: [folder],
+            snapshotURL: folder.appendingPathComponent("snapshot.json"),
+            entriesURL: folder.appendingPathComponent("entries.json"),
+            isFile: false
+        )
     }
 
     // MARK: - 讀取
 
     func reload() {
         AppLog.write("讀取開始")
-        run(work: { (folder: URL) -> LoadResult in
-            let data = try FolderStore.coordinatedRead(folder.appendingPathComponent("snapshot.json"))
+        run(work: { (src: Source) -> LoadResult in
+            let data = try FolderStore.coordinatedRead(src.snapshotURL)
             let snap = try JSONDecoder().decode(Snapshot.self, from: data)
             // entries.json 還不存在（沒記過帳）是正常狀況，當成空的
-            let list: [Entry] = (try? FolderStore.readEntries(folder.appendingPathComponent("entries.json"))) ?? []
+            var list: [Entry] = []
+            if let entriesURL = src.entriesURL {
+                list = (try? FolderStore.readEntries(entriesURL)) ?? []
+            }
             return LoadResult(snapshot: snap, entries: list)
         }, success: { (result: LoadResult) -> Void in
             self.snapshot = result.snapshot
@@ -148,23 +260,26 @@ final class FolderStore: ObservableObject {
     /// 把佇列裡的記帳寫進 entries.json；失敗就留著，下次再試
     func flushPending() {
         if pending.isEmpty || flushing { return }
-        let folder: URL
+        let src: Source
         do {
-            folder = try resolveFolder()
+            src = try resolveSource()
         } catch {
             notice = "尚未選擇資料夾，已先存在手機。到「設定」選好資料夾後會自動補寫。"
+            return
+        }
+        guard let url = src.entriesURL else {
+            notice = "尚未選擇記帳檔，已先存在手機。到「設定」選好記帳檔後會自動補寫。"
             return
         }
         flushing = true
         let batch: [Entry] = pending
         ioQueue.async {
-            let ok = folder.startAccessingSecurityScopedResource()
+            let started = src.begin()
             let result = Result<[Entry], Error>(catching: { () throws -> [Entry] in
-                let url = folder.appendingPathComponent("entries.json")
                 try FolderStore.appendEntries(url, entries: batch)
                 return try FolderStore.readEntries(url)
             })
-            if ok { folder.stopAccessingSecurityScopedResource() }
+            Source.end(started)
             DispatchQueue.main.async {
                 self.flushing = false
                 switch result {
@@ -198,18 +313,17 @@ final class FolderStore: ObservableObject {
         let before: [Entry] = entries
         entries.removeAll(where: { (e: Entry) -> Bool in e.id == entry.id })
         AppLog.write("刪除一筆記帳")
-        guard let folder = try? resolveFolder() else { return }
+        guard let src = try? resolveSource(), let url = src.entriesURL else { return }
         let target: String = entry.id
         ioQueue.async {
-            let ok = folder.startAccessingSecurityScopedResource()
+            let started = src.begin()
             let result = Result<[Entry], Error>(catching: { () throws -> [Entry] in
-                let url = folder.appendingPathComponent("entries.json")
                 if FileManager.default.fileExists(atPath: url.path) {
                     try FolderStore.removeEntry(url, id: target)
                 }
                 return try FolderStore.readEntries(url)
             })
-            if ok { folder.stopAccessingSecurityScopedResource() }
+            Source.end(started)
             DispatchQueue.main.async {
                 switch result {
                 case .success(let list):
@@ -239,19 +353,19 @@ final class FolderStore: ObservableObject {
     // MARK: - 共用
 
     /// 在背景執行緒開啟資料夾權限做事，做完回主執行緒更新畫面。
-    private func run<T>(work: @escaping (URL) throws -> T, success: @escaping (T) -> Void) {
-        let folder: URL
+    private func run<T>(work: @escaping (Source) throws -> T, success: @escaping (T) -> Void) {
+        let src: Source
         do {
-            folder = try resolveFolder()
+            src = try resolveSource()
         } catch {
             showError(error)
             return
         }
         busy = true
         ioQueue.async {
-            let ok = folder.startAccessingSecurityScopedResource()
-            let result = Result<T, Error>(catching: { try work(folder) })
-            if ok { folder.stopAccessingSecurityScopedResource() }
+            let started = src.begin()
+            let result = Result<T, Error>(catching: { try work(src) })
+            Source.end(started)
             DispatchQueue.main.async {
                 self.busy = false
                 switch result {
