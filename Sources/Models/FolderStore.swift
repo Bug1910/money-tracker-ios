@@ -15,12 +15,16 @@ enum FolderError: LocalizedError {
     case noFolder
     case notArray
     case wrongEntriesName
+    case wrongSnapshotName
+    case entriesMissing
 
     var errorDescription: String? {
         switch self {
         case .noFolder: return "尚未選擇資料夾"
         case .notArray: return "entries.json 內容不是陣列，未寫入"
         case .wrongEntriesName: return "請選取名稱為 entries.json 的檔案"
+        case .wrongSnapshotName: return "請選取名稱為 snapshot.json 的檔案"
+        case .entriesMissing: return "記帳檔不存在或尚未下載完成，未寫入；請確認電腦端已建立 entries.json 後重新選取"
         }
     }
 }
@@ -123,6 +127,11 @@ final class FolderStore: ObservableObject {
 
     /// 檔案模式：選資料檔（snapshot.json）。選了就進檔案模式，原本記的資料夾作廢。
     func setSnapshotFile(_ url: URL) {
+        // 檔名不對就不收：快照解析很寬鬆，選錯檔也會「讀成功」變成空白畫面，還會把原本的資料夾設定蓋掉
+        if url.lastPathComponent != "snapshot.json" {
+            showError(FolderError.wrongSnapshotName)
+            return
+        }
         let ok = url.startAccessingSecurityScopedResource()
         defer { if ok { url.stopAccessingSecurityScopedResource() } }
         do {
@@ -189,6 +198,7 @@ final class FolderStore: ObservableObject {
                 entriesURL = try resolveBookmark(entriesFileKey)
             } catch {
                 // 記帳檔的 bookmark 壞了：資料檔照讀，記帳先留在手機佇列
+                AppLog.writeError("記帳檔位置失效", error)
                 entriesURL = nil
             }
             var scoped: [URL] = [fileURL]
@@ -215,16 +225,26 @@ final class FolderStore: ObservableObject {
             let snap = try JSONDecoder().decode(Snapshot.self, from: data)
             // entries.json 還不存在（沒記過帳）是正常狀況，當成空的
             var list: [Entry] = []
+            var entriesError: Error? = nil
             if let entriesURL = src.entriesURL {
-                list = (try? FolderStore.readEntries(entriesURL)) ?? []
+                do {
+                    list = try FolderStore.readEntries(entriesURL)
+                } catch {
+                    // 資料夾模式下檔案不存在是正常的；檔案模式下記帳檔一定要讀得到，讀不到要讓人知道
+                    if src.isFile { entriesError = error }
+                }
             }
-            return LoadResult(snapshot: snap, entries: list)
+            return LoadResult(snapshot: snap, entries: list, entriesError: entriesError)
         }, success: { (result: LoadResult) -> Void in
             self.snapshot = result.snapshot
             self.entries = result.entries
             self.readAt = Date()
             AppLog.write("讀取完成 記帳筆數 " + String(result.entries.count))
             self.showInfo("讀取完成")
+            if let entriesError = result.entriesError {
+                AppLog.writeError("讀記帳檔", entriesError)
+                self.notice = "記帳檔暫時讀不到，記帳會先存在手機。"
+            }
             self.flushPending()
         })
     }
@@ -232,6 +252,7 @@ final class FolderStore: ObservableObject {
     struct LoadResult {
         let snapshot: Snapshot
         let entries: [Entry]
+        let entriesError: Error?
     }
 
     // MARK: - 手動記帳（先進本機佇列，再補寫雲端）
@@ -273,10 +294,11 @@ final class FolderStore: ObservableObject {
         }
         flushing = true
         let batch: [Entry] = pending
+        let mustExist: Bool = src.isFile
         ioQueue.async {
             let started = src.begin()
             let result = Result<[Entry], Error>(catching: { () throws -> [Entry] in
-                try FolderStore.appendEntries(url, entries: batch)
+                try FolderStore.appendEntries(url, entries: batch, mustExist: mustExist)
                 return try FolderStore.readEntries(url)
             })
             Source.end(started)
@@ -284,13 +306,20 @@ final class FolderStore: ObservableObject {
                 self.flushing = false
                 switch result {
                 case .success(let list):
-                    let done: Set<String> = Set(batch.map { (e: Entry) -> String in e.id })
-                    self.pending.removeAll(where: { (e: Entry) -> Bool in done.contains(e.id) })
+                    // 只把「重讀檔案真的看得到」的那幾筆移出佇列；沒看到的留著下次再補
+                    let batchIDs: Set<String> = Set(batch.map { (e: Entry) -> String in e.id })
+                    let landed: Set<String> = batchIDs.intersection(Set(list.map { (e: Entry) -> String in e.id }))
+                    self.pending.removeAll(where: { (e: Entry) -> Bool in landed.contains(e.id) })
                     FolderStore.savePending(self.pending)
                     self.entries = list
-                    self.notice = nil
                     AppLog.write("記帳寫入完成 共 " + String(list.count) + " 筆")
-                    if !self.pending.isEmpty { self.flushPending() }
+                    if landed.count < batchIDs.count {
+                        self.notice = "部分記帳尚未寫入，已先存在手機，之後會自動補寫。"
+                    } else {
+                        self.notice = nil
+                    }
+                    // 只有佇列裡出現這一批以外的新帳才馬上再跑；沒寫進去的那幾筆等下次，避免原地打轉
+                    if self.pending.contains(where: { (e: Entry) -> Bool in !batchIDs.contains(e.id) }) { self.flushPending() }
                 case .failure(let error):
                     AppLog.writeError("記帳寫入", error)
                     self.notice = "雲端資料夾暫時寫不進去，已先存在手機，之後會自動補寫。"
@@ -313,13 +342,22 @@ final class FolderStore: ObservableObject {
         let before: [Entry] = entries
         entries.removeAll(where: { (e: Entry) -> Bool in e.id == entry.id })
         AppLog.write("刪除一筆記帳")
-        guard let src = try? resolveSource(), let url = src.entriesURL else { return }
+        guard let src = try? resolveSource(), let url = src.entriesURL else {
+            // 這筆已經在記帳檔裡、但現在沒有可寫的位置：畫面放回去並說明，不要假裝刪掉了
+            if before.contains(where: { (e: Entry) -> Bool in e.id == entry.id }) {
+                entries = before
+                lastRemoved = nil
+                notice = "刪除沒有成功，目前沒有可寫入的記帳檔。"
+            }
+            return
+        }
+        let mustExist: Bool = src.isFile
         let target: String = entry.id
         ioQueue.async {
             let started = src.begin()
             let result = Result<[Entry], Error>(catching: { () throws -> [Entry] in
                 if FileManager.default.fileExists(atPath: url.path) {
-                    try FolderStore.removeEntry(url, id: target)
+                    try FolderStore.removeEntry(url, id: target, mustExist: mustExist)
                 }
                 return try FolderStore.readEntries(url)
             })
@@ -402,14 +440,19 @@ final class FolderStore: ObservableObject {
 
     /// 讀出 entries.json 的原始陣列、交給 transform 改、再寫回。
     /// 用原始 JSON 物件讀寫，電腦端寫的其他欄位原樣保留；檔案不存在當空陣列。
-    static func updateEntriesFile(_ url: URL, transform: ([Any]) -> [Any]) throws {
+    /// mustExist（檔案模式用）：檔案不在或是 0 位元組就不寫。單選一個檔時 App 不能建新檔，
+    /// 而且雲端硬碟還沒把內容下載下來時看起來也像「不存在／空的」，這時寫下去會蓋掉原本的記帳。
+    static func updateEntriesFile(_ url: URL, mustExist: Bool, transform: ([Any]) -> [Any]) throws {
         var coordError: NSError?
         var result = Result<Void, Error>.failure(CocoaError(.fileWriteUnknown))
         NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: url, options: .forMerging, error: &coordError) { writeURL in
             result = Result<Void, Error>(catching: { () throws -> Void in
                 var list: [Any] = []
-                if FileManager.default.fileExists(atPath: writeURL.path) {
+                let exists: Bool = FileManager.default.fileExists(atPath: writeURL.path)
+                if mustExist && !exists { throw FolderError.entriesMissing }
+                if exists {
                     let data = try Data(contentsOf: writeURL)
+                    if mustExist && data.isEmpty { throw FolderError.entriesMissing }
                     if !data.isEmpty {
                         let object = try JSONSerialization.jsonObject(with: data, options: [])
                         guard let array = object as? [Any] else { throw FolderError.notArray }
@@ -434,8 +477,8 @@ final class FolderStore: ObservableObject {
     }
 
     /// 在陣列尾端追加；檔案裡已有同 id 的就跳過（補寫不會重複）
-    static func appendEntries(_ url: URL, entries: [Entry]) throws {
-        try updateEntriesFile(url, transform: { (list: [Any]) -> [Any] in
+    static func appendEntries(_ url: URL, entries: [Entry], mustExist: Bool) throws {
+        try updateEntriesFile(url, mustExist: mustExist, transform: { (list: [Any]) -> [Any] in
             var out: [Any] = list
             var seen: Set<String> = []
             for item in list {
@@ -451,8 +494,8 @@ final class FolderStore: ObservableObject {
     }
 
     /// 刪掉同 id 且還沒被電腦配對（matched 不是 true）的那一筆
-    static func removeEntry(_ url: URL, id: String) throws {
-        try updateEntriesFile(url, transform: { (list: [Any]) -> [Any] in
+    static func removeEntry(_ url: URL, id: String, mustExist: Bool) throws {
+        try updateEntriesFile(url, mustExist: mustExist, transform: { (list: [Any]) -> [Any] in
             return list.filter { (item: Any) -> Bool in
                 guard let dict = item as? [String: Any], (dict["id"] as? String) == id else { return true }
                 return (dict["matched"] as? Bool) == true

@@ -20,6 +20,13 @@ struct SettingsView: View {
         return short + "（" + build + "）"
     }
 
+    private var pendingFootnote: String {
+        if !store.pending.isEmpty { return "這些帳已先存在手機，可寫入時會自動補上" }
+        if store.folderName == nil { return "尚未選擇資料來源" }
+        if store.fileMode && store.entriesFileName == nil { return "尚未選擇記帳檔" }
+        return "記帳皆已寫入"
+    }
+
     private var dataTimeText: String {
         guard let snap = store.snapshot else { return "—" }
         let day: String = snap.generatedAt ?? "—"
@@ -81,7 +88,7 @@ struct SettingsView: View {
                 } header: {
                     Text("記帳")
                 } footer: {
-                    Text(store.pending.isEmpty ? "記過的帳都已寫進雲端資料夾" : "這些帳已先存在手機，資料夾可寫入時會自動補上")
+                    Text(pendingFootnote)
                 }
                 .listRowBackground(Theme.card)
 

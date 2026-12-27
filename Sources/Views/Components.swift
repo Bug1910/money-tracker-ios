@@ -139,7 +139,7 @@ struct EmptyStateView: View {
             case .notFound:
                 Image(systemName: "doc.questionmark").font(.largeTitle)
                 Text("找不到 snapshot.json").font(.headline)
-                Text("請確認資料夾正確，且電腦端已產生快照")
+                Text("請確認資料來源正確，且電腦端已產生快照")
                     .font(.subheadline)
                     .foregroundStyle(Theme.text)
                 HStack {
