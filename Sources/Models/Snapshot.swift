@@ -3,7 +3,7 @@
 // 每一欄都用「寬鬆讀法」：欄位缺少或型別不對只會讓該欄變空，不會讓 App 當掉。
 // v5 新增（DESIGN_v2）：liquid（可動用）、cards（卡費）、fixed_outflows（必定開支）、actions（待處理）、
 // accounts[].available、generated_time、reconcile_issues、stale_days；全部 optional，後端還沒給就退回舊畫面。
-// v8 新增（首頁）：week（本週與今日預算）、next_goal（下一個存錢目標）、holdings.after_cards（存款扣除卡費）。
+// v8 新增（首頁）：week（本週與今日預算）、next_goal（下一個儲蓄目標）、holdings.after_cards（存款扣除卡費）。
 import Foundation
 
 private extension KeyedDecodingContainer {
@@ -177,11 +177,11 @@ struct Snapshot: Decodable {
         }
     }
 
-    /// v8：下一個存錢目標
+    /// v8：下一個儲蓄目標
     struct NextGoal: Decodable {
         let label: String?
         let target: Double?
-        /// 已存
+        /// 累積金額
         let actual: Double?
         /// 尚差（電腦端算好，App 不自己減）
         let remaining: Double?
@@ -548,14 +548,17 @@ struct Snapshot: Decodable {
         let balance: Double
         /// 可用餘額（含未入帳簽帳扣款）；沒有就退回 balance
         let available: Double?
+        /// 帳本最後一筆交易的日期
         let asOf: String
+        /// 最後一次確認餘額的日期（stale 看的是這個）；舊快照沒有這欄是空字串
+        let seen: String
         let stale: Bool
         var id: String { name }
 
         var shownBalance: Double { available ?? balance }
 
         enum CodingKeys: String, CodingKey {
-            case name, balance, stale, available
+            case name, balance, stale, available, seen
             case asOf = "as_of"
         }
 
@@ -565,6 +568,7 @@ struct Snapshot: Decodable {
             balance = c.lenient(Double.self, .balance) ?? 0
             available = c.lenient(Double.self, .available)
             asOf = c.lenient(String.self, .asOf) ?? ""
+            seen = c.lenient(String.self, .seen) ?? ""
             stale = c.lenient(Bool.self, .stale) ?? false
         }
     }

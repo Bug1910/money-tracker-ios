@@ -3,7 +3,7 @@
 // 讓首頁數字即時反映剛花的錢。公式本身由電腦端算好，這裡只做加減。
 // - 本月剩餘（BudgetFigures）：只扣「本月、未配對、非必要」（必要的已在預算裡）
 // - 可動用（LiquidFigures）：扣「本月、未配對」全部（現金已經出去了，不分必要／非必要）
-// - v8 首頁（HomeFigures）：目前餘額、存錢目標、今日預算
+// - v8 首頁（HomeFigures）：目前餘額、儲蓄目標、今日預算
 import Foundation
 
 enum BudgetStatus {
@@ -133,7 +133,7 @@ struct TodayFigures {
     }
 }
 
-/// v8 首頁「存錢目標」區塊的三種狀態
+/// v8 首頁「儲蓄目標」區塊的三種狀態
 enum HomeGoalState {
     /// 快照沒有 next_goal 欄位（舊快照）、內容格式不對，或對帳未通過：整塊不顯示
     case hidden
@@ -153,15 +153,15 @@ struct HomeTodayBudget {
     let remaining: Double
     /// 已用完：week.level 是 "over"、budget ≤ 0，或本週已用（含今天未配對記帳）超過本週預算
     let isUsedUp: Bool
-    /// 圓環比例 0～1：budget > 0 時為 used ÷ budget（夾在 0～1），否則 1
+    /// 已用比例 0～1（首頁儀表畫的是 1 − 這個值）：budget > 0 時為 used ÷ budget（夾在 0～1），否則 1
     let ringRatio: Double
-    /// 來源說明「本週剩餘 X ÷ N 天」的 X；nil ＝ 這行不顯示（X ≤ 0 或缺資料）
-    let weekRemaining: Double?
-    /// 同一行的 N；weekRemaining 是 nil 時這個也是 nil（快照不是今天時兩個都是 nil）
+    /// 「本週可用 Y・N 天」的 Y：week.left −手機今天記、尚未配對的合計；缺資料是 nil
+    let weekLeft: Double?
+    /// 同一行的 N；快照不是今天時剩幾天已經對不上，是 nil
     let weekDaysLeft: Int?
-    /// 已用完時的說明「本週預算 X・已用 Y」的 X；缺資料是 nil
+    /// 「使用金額 X / 額度」的額度；缺資料是 nil
     let weekAllowance: Double?
-    /// 同一行的 Y：week.spent ＋手機今天記、尚未配對的合計
+    /// 同一行的 X：week.spent ＋手機今天記、尚未配對的合計
     let weekSpent: Double?
     /// 「超出 Z」＝weekSpent − weekAllowance；沒有超出或缺資料是 nil
     let weekOver: Double?
@@ -249,16 +249,13 @@ struct HomeFigures {
         if budget > 0 {
             ringRatio = min(1, max(0, used / budget))
         }
-        var weekRemaining: Double? = nil
+        var weekLeft: Double? = nil
+        if let left = week.left {
+            weekLeft = left - unsyncedToday
+        }
         var weekDaysLeft: Int? = nil
-        // 快照不是今天時，剩幾天已經對不上，整行不顯示
-        if isSnapshotToday, let left = week.left, let days = week.daysLeft, days > 0 {
-            // week.left 已扣掉快照當天的支出；加回去才是「今天開始時」的本週剩餘
-            let atStart: Double = left + snapshotSpent
-            if atStart > 0 {
-                weekRemaining = atStart
-                weekDaysLeft = days
-            }
+        if isSnapshotToday, let days = week.daysLeft, days > 0 {
+            weekDaysLeft = days
         }
         return HomeTodayBudget(
             budget: budget,
@@ -266,7 +263,7 @@ struct HomeFigures {
             remaining: remaining,
             isUsedUp: isUsedUp,
             ringRatio: ringRatio,
-            weekRemaining: weekRemaining,
+            weekLeft: weekLeft,
             weekDaysLeft: weekDaysLeft,
             weekAllowance: week.allowance,
             weekSpent: weekSpent,

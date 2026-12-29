@@ -253,10 +253,14 @@ struct AddEntryView: View {
         Button(action: save) {
             Text("儲存")
                 .font(.title2.weight(.semibold))
-                .foregroundStyle(Theme.onAccent)
+                .foregroundStyle(amountValue == nil ? Theme.text2 : Theme.onAccent)
                 .frame(maxWidth: .infinity, minHeight: 56)
-                .background(Theme.accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .opacity(amountValue == nil ? 0.35 : 1)
+                // 不能按時：淡卡片底＋次要文字色＋細框，仍看得出是按鈕
+                .background(amountValue == nil ? Theme.card.opacity(0.6) : Theme.accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(Theme.line.opacity(amountValue == nil ? 0.28 : 0), lineWidth: 1)
+                )
         }
         .buttonStyle(PressableStyle())
         .disabled(amountValue == nil || savedAmount != nil)

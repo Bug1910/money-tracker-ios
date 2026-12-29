@@ -4,6 +4,9 @@ import SwiftUI
 
 struct ItemsView: View {
     let snapshot: Snapshot
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// 待處理左側標籤的最小寬度（放得下 4 個字），讓標題左緣對齊
+    @ScaledMetric(relativeTo: .footnote) private var labelWidth: CGFloat = 70
 
     /// 同標題同日期已列在「待處理」的帳單，這裡不再列一次
     private var sortedDue: [Snapshot.DueItem] {
@@ -21,10 +24,14 @@ struct ItemsView: View {
         return snapshot.actions ?? []
     }
 
+    /// 「幾天未更新」算的是最後一次確認餘額的日期（seen），跟圖示用的 stale 同一個依據；
+    /// 舊快照沒有 seen 才退回最後一筆交易日（as_of）
     private func freshness(_ account: Snapshot.Account) -> String {
-        guard !account.asOf.isEmpty, let days = Formats.daysFromToday(account.asOf) else { return "未更新" }
-        if days >= 0 { return "已更新" }
-        return "\(-days) 天未更新"
+        let confirmed: String = account.seen.isEmpty ? account.asOf : account.seen
+        guard !confirmed.isEmpty, let days = Formats.daysFromToday(confirmed) else { return "未更新" }
+        if days >= 0 { return "今日確認" }
+        // 打勾的帳戶寫「N 天前確認」；時鐘圖示（需要更新）的才寫「未更新」
+        return account.stale ? "\(-days) 天未更新" : "\(-days) 天前確認"
     }
 
     private var hasAnything: Bool {
@@ -123,7 +130,7 @@ struct ItemsView: View {
                 } header: {
                     Text("帳戶更新")
                 } footer: {
-                    Text("超過 30 天未更新的帳戶另行標示")
+                    Text("時鐘圖示表示該帳戶資料需要更新")
                 }
                 .listRowBackground(Theme.card)
             }
@@ -132,28 +139,61 @@ struct ItemsView: View {
         .background(Theme.bg.ignoresSafeArea())
     }
 
+    /// 輔助字級時改上下排：標籤、標題、金額左右擠在一起會一字一行
+    @ViewBuilder
     private func actionRow(_ item: Snapshot.ActionItem) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(item.label)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Theme.text)
-                .padding(.horizontal, 8).padding(.vertical, 2)
-                .overlay(Capsule().stroke(Theme.line.opacity(0.5), lineWidth: 1))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).foregroundStyle(Theme.text)
-                if !item.date.isEmpty {
-                    Text(Formats.shortDate(item.date) + "・" + Formats.relativeDays(item.date))
-                        .font(.footnote)
-                        .foregroundStyle(Theme.text2)
-                }
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                actionLabel(item)
+                actionText(item)
+                actionAmount(item)
             }
-            Spacer()
-            if let amount = item.amount {
-                Text(Formats.money(amount)).monospacedDigit().foregroundStyle(Theme.text)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                actionLabel(item)
+                    .frame(minWidth: labelWidth, alignment: .leading)
+                actionText(item)
+                Spacer()
+                actionAmount(item)
+            }
+            .frame(minHeight: 44)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func actionLabel(_ item: Snapshot.ActionItem) -> some View {
+        Text(item.label)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Theme.text)
+            .fixedSize()
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .overlay(Capsule().stroke(Theme.line.opacity(0.5), lineWidth: 1))
+    }
+
+    private func actionText(_ item: Snapshot.ActionItem) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(actionTitle(item)).foregroundStyle(Theme.text)
+            if !item.date.isEmpty {
+                Text(Formats.shortDate(item.date) + "・" + Formats.relativeDays(item.date))
+                    .font(.footnote)
+                    .foregroundStyle(Theme.text2)
             }
         }
-        .frame(minHeight: 44)
-        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func actionAmount(_ item: Snapshot.ActionItem) -> some View {
+        if let amount = item.amount {
+            Text(Formats.money(amount)).monospacedDigit().foregroundStyle(Theme.text)
+        }
+    }
+
+    /// 有筆數的項目在標題後面寫「N 筆」
+    private func actionTitle(_ item: Snapshot.ActionItem) -> String {
+        guard let count = item.count else { return item.title }
+        return item.title + " \(count) 筆"
     }
 
     private func dueRow(_ item: Snapshot.DueItem) -> some View {

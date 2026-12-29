@@ -33,9 +33,10 @@ struct SettingsView: View {
     }
 
     private var dataTimeText: String {
-        guard let snap = store.snapshot else { return "—" }
-        let day: String = snap.generatedAt ?? "—"
-        if let t = snap.generatedTime { return day + " " + t }
+        // 格式跟「本機讀取」一致：MM/DD HH:mm
+        guard let snap = store.snapshot, let stamp = snap.generatedAt else { return "—" }
+        let day: String = Formats.shortDate(stamp)
+        if let t = snap.generatedTime { return day + " " + String(t.prefix(5)) }
         return day
     }
 
@@ -192,6 +193,8 @@ struct SettingsView: View {
     private func timeText(_ date: Date?) -> String {
         guard let date = date else { return "—" }
         let f = DateFormatter()
+        // 固定地區：手機關掉 24 小時制時 HH 才不會變成上午／下午
+        f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "MM/dd HH:mm"
         return f.string(from: date)
     }

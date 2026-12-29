@@ -7,6 +7,9 @@ data/
 !**/*.xcassets/Contents.json
 !**/*.xcassets/**/Contents.json
 
+# 版面示意，只留本機
+design/
+
 # 編譯產物
 *.ipa
 build/

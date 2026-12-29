@@ -93,7 +93,7 @@ struct SpendView: View {
             if sortedCategories.isEmpty {
                 Text("尚無支出紀錄").foregroundStyle(Theme.text2)
             } else {
-                let top: Double = sortedCategories.first?.amount ?? 1
+                let total: Double = activeMonth?.spending ?? 0
                 ForEach(sortedCategories) { (item: Snapshot.CategoryAmount) in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -112,7 +112,7 @@ struct SpendView: View {
                                     .frame(minWidth: 40, alignment: .trailing)
                             }
                         }
-                        AnimatedBar(ratio: top > 0 ? item.amount / top : 0, color: Theme.accent.opacity(item.necessary ? 0.55 : 1))
+                        AnimatedBar(ratio: share(item, total: total), color: Theme.accent.opacity(item.necessary ? 0.55 : 1))
                     }
                     .padding(.vertical, 4)
                     .accessibilityElement(children: .combine)
@@ -120,6 +120,12 @@ struct SpendView: View {
             }
         }
         .listRowBackground(Theme.card)
+    }
+
+    /// 長條寬度＝該類占比；快照沒給占比就用 金額÷支出合計
+    private func share(_ item: Snapshot.CategoryAmount, total: Double) -> Double {
+        if let pct = item.pct { return max(pct / 100, 0.001) }
+        return total > 0 ? item.amount / total : 0
     }
 
     // MARK: - 近三個月

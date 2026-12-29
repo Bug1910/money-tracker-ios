@@ -19,8 +19,8 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            page(title: "首頁", inlineTitle: true) { (snap: Snapshot) -> AnyView in
-                AnyView(HomeView(snapshot: snap, entries: store.visibleEntries, isHomeTab: tab == .home, isCovered: showAdd))
+            page(title: "首頁", isHome: true) { (snap: Snapshot) -> AnyView in
+                AnyView(HomeView(snapshot: snap, entries: store.visibleEntries, isCovered: showAdd, isBusy: store.busy))
             }
             .tabItem { Label("首頁", systemImage: "house") }
             .tag(AppTab.home)
@@ -82,21 +82,31 @@ struct RootView: View {
         return .notFound
     }
 
+    private var emptyState: some View {
+        EmptyStateView(kind: emptyKind, openSettings: { tab = .settings }, retry: { store.reload() })
+    }
+
     /// 每個分頁共用的外框：導覽列＋空狀態處理＋下拉重新讀取＋底部「記帳」
-    /// 已有資料再重新讀取時，大數字不閃爍，改在導覽列顯示小轉圈
-    /// inlineTitle：首頁固定用置中小標題，讀取中與有資料時樣式一致
-    private func page(title: String, inlineTitle: Bool = false, content: @escaping (Snapshot) -> AnyView) -> some View {
+    /// 已有資料再重新讀取時，大數字不閃爍，改顯示小轉圈（首頁畫在自己的標題列，其他頁在導覽列）
+    /// isHome：首頁不用導覽列，有資料時由 HomeView 自畫標題列，空狀態與讀取中畫面用同一個
+    private func page(title: String, isHome: Bool = false, content: @escaping (Snapshot) -> AnyView) -> some View {
         NavigationStack {
             Group {
                 if let snap = store.snapshot {
                     content(snap)
+                } else if isHome {
+                    VStack(spacing: 0) {
+                        HomeHeader()
+                        emptyState
+                    }
+                    .background(Theme.bg.ignoresSafeArea())
+                    .toolbar(.hidden, for: .navigationBar)
                 } else {
-                    EmptyStateView(kind: emptyKind, openSettings: { tab = .settings }, retry: { store.reload() })
+                    emptyState
                         .background(Theme.bg.ignoresSafeArea())
                 }
             }
             .navigationTitle(title)
-            .navigationBarTitleDisplayMode(inlineTitle ? .inline : .automatic)
             .refreshable { store.reload() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -134,15 +144,15 @@ struct RootView: View {
                 Label("記帳", systemImage: "plus")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Theme.onAccent)
-                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .frame(maxWidth: .infinity, minHeight: 50)
                     .background(Theme.accent, in: Capsule())
             }
             .buttonStyle(PressableStyle())
             .accessibilityHint("開啟記帳畫面，僅需輸入金額")
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
+        .padding(.top, 6)
+        .padding(.bottom, 6)
         .background(.bar)
         .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: store.lastRemoved?.id)
     }

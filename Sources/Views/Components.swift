@@ -31,10 +31,6 @@ enum Theme {
     static let bg = Color("mt_bg")
     /// v6：卡片底色（比頁面高一階）
     static let card = Color("mt_card")
-    /// v8：今日預算圓弧的漸層兩端與端點光暈（深淺色共用）
-    static let ringLight = Color(red: 156.0 / 255.0, green: 194.0 / 255.0, blue: 1.0)
-    static let ringDeep = Color(red: 63.0 / 255.0, green: 116.0 / 255.0, blue: 214.0 / 255.0)
-    static let ringHalo = Color(red: 191.0 / 255.0, green: 215.0 / 255.0, blue: 1.0)
 
     /// 圓餅各段顏色：同一個藍色由深到淺，最後一個灰色給「其他」（不靠顏色分辨，旁邊一定有文字清單）
     static func slice(_ index: Int) -> Color {
@@ -235,7 +231,7 @@ struct StatusCapsule: View {
     }
 }
 
-// MARK: - v8 首頁零件
+// MARK: - 首頁零件
 
 /// 數值改變時的共同曲線（0.6 秒）
 enum Motion {
@@ -283,248 +279,58 @@ struct RiseIn: ViewModifier {
     }
 }
 
-/// 圓環上的角度換算：0 度在正上方，順時針
-private func ringPoint(center: CGPoint, radius: Double, degrees: Double) -> CGPoint {
-    let radians: Double = degrees * Double.pi / 180.0
-    let x: Double = Double(center.x) + radius * sin(radians)
-    let y: Double = Double(center.y) - radius * cos(radians)
-    return CGPoint(x: CGFloat(x), y: CGFloat(y))
-}
-
-private func ringArc(center: CGPoint, radius: Double, from: Double, to: Double) -> Path {
-    var path = Path()
-    path.addArc(
-        center: center,
-        radius: CGFloat(radius),
-        startAngle: Angle.degrees(from - 90.0),
-        endAngle: Angle.degrees(to - 90.0),
-        clockwise: false
-    )
-    return path
-}
-
-/// 存錢目標圓環：進場時亮格由 0 長到目前進度；進度改變時移到新位置
-struct GoalRing: View {
-    let target: Double
-    let paused: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var drawn: Double = 0
-
-    var body: some View {
-        GoalTicks(progress: drawn, paused: paused || reduceMotion, still: reduceMotion)
-            .onAppear {
-                if reduceMotion {
-                    drawn = target
-                } else {
-                    withAnimation(Motion.ringEntrance(delay: 0.15)) { drawn = target }
-                }
-            }
-            .onChange(of: target) { (_: Double, newValue: Double) in
-                if reduceMotion {
-                    drawn = newValue
-                } else {
-                    withAnimation(Motion.valueChange) { drawn = newValue }
-                }
-            }
-    }
-}
-
-/// 100 格刻度，一格＝目標的 1%。持續動態（亮波）只作用在已亮的格子上
-private struct GoalTicks: View, Animatable {
-    var progress: Double
-    let paused: Bool
-    let still: Bool
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var start = Date()
-
-    var animatableData: Double {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    var body: some View {
-        // 淺色模式卡片是白底，白色亮波會像進度消失，改用深藍
-        let isDark: Bool = colorScheme == .dark
-        let waveColor: Color = isDark ? Color.white : Theme.ringDeep
-        let waveStrength: Double = isDark ? 0.92 : 0.6
-        return TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: paused)) { timeline in
-            let time: Double = still ? 0 : timeline.date.timeIntervalSince(start)
-            Canvas { context, size in
-                draw(context, size: size, time: time, wave: waveColor, strength: waveStrength)
-            }
-        }
-    }
-
-    private func draw(_ context: GraphicsContext, size: CGSize, time: Double, wave: Color, strength: Double) {
-        // 尺寸以 240 見方的設計稿換算
-        let scale: Double = Double(min(size.width, size.height)) / 240.0
-        let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        let units: Double = min(max(progress, 0), 1) * 100.0
-        let full: Int = Int(units.rounded(.down))
-        let part: Double = units - Double(full)
-        let count: Int = full + (part > 0.02 ? 1 : 0)
-
-        // 亮波：進場後 1.3 秒開始，週期 3.6 秒（走 1.4 秒、停 2.2 秒）
-        var head: Double = -99
-        if !still && time > 1.3 && count > 0 {
-            let cycle: Double = (time - 1.3).truncatingRemainder(dividingBy: 3.6)
-            if cycle < 1.4 {
-                head = -1.4 + (Double(count) + 1.8) * (cycle / 1.4)
-            }
-        }
-
-        let baseStyle = StrokeStyle(lineWidth: CGFloat(3.4 * scale), lineCap: .round)
-        let litStyle = StrokeStyle(lineWidth: CGFloat(4.4 * scale), lineCap: .round)
-
-        for index in 0..<100 {
-            let degrees: Double = (Double(index) + 0.5) * 3.6
-            var base = Path()
-            base.move(to: ringPoint(center: center, radius: 101.0 * scale, degrees: degrees))
-            base.addLine(to: ringPoint(center: center, radius: 117.0 * scale, degrees: degrees))
-            context.stroke(base, with: .color(Theme.line.opacity(0.34)), style: baseStyle)
-
-            var filled: Double = 0
-            if index < full {
-                filled = 1
-            } else if index == full {
-                filled = part
-            }
-            if filled <= 0.02 { continue }
-            let glow: Double = max(0, 1.0 - abs(head - Double(index)) / 1.5)
-            let outer: Double = 100.0 + 19.0 * filled + 6.0 * glow
-            var tick = Path()
-            tick.move(to: ringPoint(center: center, radius: 100.0 * scale, degrees: degrees))
-            tick.addLine(to: ringPoint(center: center, radius: outer * scale, degrees: degrees))
-            context.stroke(tick, with: .color(Theme.accent), style: litStyle)
-            if glow > 0 {
-                context.stroke(tick, with: .color(wave.opacity(strength * glow)), style: litStyle)
-            }
-        }
-    }
-}
-
-/// 今日預算圓環：弧長＝已用比例。isIdle（本週已用完）時整圈中性色緩慢明暗；今日尚無支出只畫淡藍底環
-struct TodayArcRing: View {
-    let target: Double
-    let isIdle: Bool
-    let paused: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var drawn: Double = 0
-
-    var body: some View {
-        TodayArc(progress: drawn, isIdle: isIdle, paused: paused || reduceMotion, still: reduceMotion)
-            .onAppear {
-                if reduceMotion {
-                    drawn = target
-                } else {
-                    withAnimation(Motion.ringEntrance(delay: 0.25)) { drawn = target }
-                }
-            }
-            .onChange(of: target) { (_: Double, newValue: Double) in
-                if reduceMotion {
-                    drawn = newValue
-                } else {
-                    withAnimation(Motion.valueChange) { drawn = newValue }
-                }
-            }
-    }
-}
-
-private struct TodayArc: View, Animatable {
-    var progress: Double
-    let isIdle: Bool
-    let paused: Bool
-    let still: Bool
-    @State private var start = Date()
-
-    var animatableData: Double {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: paused)) { timeline in
-            let time: Double = still ? 0 : timeline.date.timeIntervalSince(start)
-            Canvas { context, size in
-                draw(context, size: size, time: time)
-            }
-        }
-    }
-
-    private func draw(_ context: GraphicsContext, size: CGSize, time: Double) {
-        // 尺寸以 200 見方的設計稿換算
-        let scale: Double = Double(min(size.width, size.height)) / 200.0
-        let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        let radius: Double = 90.0 * scale
-        let width: Double = 15.0 * scale
-        let circle: Path = ringArc(center: center, radius: radius, from: 0, to: 360)
-        let ringStyle = StrokeStyle(lineWidth: CGFloat(width))
-
-        if isIdle {
-            let breathing: Double = 0.48 - 0.12 * cos(time * 2.0 * Double.pi / 4.8)
-            let opacity: Double = still ? 0.45 : breathing
-            context.stroke(circle, with: .color(Theme.line.opacity(opacity)), style: ringStyle)
-            return
-        }
-        context.stroke(circle, with: .color(Theme.accent.opacity(0.15)), style: ringStyle)
-
-        let span: Double = min(max(progress, 0), 1) * 360.0
-        if span <= 0 { return }
-        // 圓頭本身佔一小段角度，先扣掉，弧長才不會多出一截
-        let cap: Double = (7.5 / 90.0) * 180.0 / Double.pi
-        let first: Double = cap
-        let last: Double = max(cap + 0.1, span - cap)
-        let arc: Path = ringArc(center: center, radius: radius, from: first, to: last)
-        let half: CGFloat = CGFloat(100.0 * scale)
-        context.stroke(
-            arc,
-            with: .linearGradient(
-                Gradient(colors: [Theme.ringLight, Theme.ringDeep]),
-                startPoint: CGPoint(x: center.x - half, y: center.y - half),
-                endPoint: CGPoint(x: center.x + half, y: center.y + half)
-            ),
-            style: StrokeStyle(lineWidth: CGFloat(width), lineCap: .round)
+/// 半圓弧（左端起、經上方到右端）；以 272×152 的設計稿換算
+private struct HalfArc: Shape {
+    func path(in rect: CGRect) -> Path {
+        let inset: CGFloat = rect.width * 10.0 / 272.0
+        var path = Path()
+        path.addArc(
+            center: CGPoint(x: rect.midX, y: rect.maxY - inset),
+            radius: rect.width / 2 - inset,
+            startAngle: Angle.degrees(180),
+            endAngle: Angle.degrees(360),
+            clockwise: false
         )
+        return path
+    }
+}
 
-        var soft = context
-        soft.addFilter(.blur(radius: CGFloat(2.4 * scale)))
+/// 今日預算的半圓儀表：灰色底軌＋藍色弧（fraction 0～1）。寬度跟著可用空間走，最寬 272
+struct BudgetGauge: View {
+    let fraction: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var drawn: Double = 0
 
-        // 弧內微光：由起點走到端點
-        let cycle: Double = (time + 0.6).truncatingRemainder(dividingBy: 3.6)
-        if !still && time > 1.3 && cycle < 1.4 {
-            drawShine(soft, center: center, radius: radius, lineWidth: 9.0 * scale, first: first, last: last, phase: cycle / 1.4)
-        }
-
-        // 端點：白點固定，外圈光暈慢慢明暗
-        let tip: CGPoint = ringPoint(center: center, radius: radius, degrees: last)
-        let wave: Double = cos(time * 2.0 * Double.pi / 3.6)
-        let level: Double = 0.5 - 0.5 * wave
-        let pulse: Double = 0.12 + 0.55 * level
-        let haloOpacity: Double = still ? 0.3 : pulse
-        soft.fill(dot(at: tip, radius: 9.0 * scale), with: .color(Theme.ringHalo.opacity(haloOpacity)))
-        context.fill(dot(at: tip, radius: 3.4 * scale), with: .color(Color.white.opacity(0.95)))
+    private var target: Double {
+        return min(max(fraction, 0), 1)
     }
 
-    private func drawShine(_ context: GraphicsContext, center: CGPoint, radius: Double, lineWidth: Double, first: Double, last: Double, phase: Double) {
-        let rest: Double = 2.0 - 2.0 * phase
-        let eased: Double = phase < 0.5 ? 2.0 * phase * phase : 1.0 - rest * rest / 2.0
-        let head: Double = eased * (last - first + 28.0)
-        for index in 0..<7 {
-            let offset: Double = first + head - 28.0 + Double(index) * 4.0
-            let from: Double = min(max(offset, first), last)
-            let to: Double = min(max(offset + 4.2, first), last)
-            if to - from <= 0.1 { continue }
-            let opacity: Double = 0.6 * sin((Double(index) + 0.5) / 7.0 * Double.pi)
-            context.stroke(
-                ringArc(center: center, radius: radius, from: from, to: to),
-                with: .color(Color.white.opacity(opacity)),
-                style: StrokeStyle(lineWidth: CGFloat(lineWidth))
-            )
+    var body: some View {
+        let style = StrokeStyle(lineWidth: 16, lineCap: .round)
+        return ZStack {
+            HalfArc().stroke(Theme.line.opacity(0.28), style: style)
+            HalfArc()
+                .trim(from: 0, to: CGFloat(drawn))
+                .stroke(Theme.accent, style: style)
+                .opacity(drawn > 0 ? 1 : 0)
         }
-    }
-
-    private func dot(at point: CGPoint, radius: Double) -> Path {
-        let r: CGFloat = CGFloat(radius)
-        return Path(ellipseIn: CGRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2))
+        .aspectRatio(272.0 / 152.0, contentMode: .fit)
+        .frame(maxWidth: 272)
+        .accessibilityHidden(true)
+        .onAppear {
+            if reduceMotion {
+                drawn = target
+            } else {
+                withAnimation(Motion.ringEntrance(delay: 0.25)) { drawn = target }
+            }
+        }
+        .onChange(of: fraction) { (_: Double, newValue: Double) in
+            let next: Double = min(max(newValue, 0), 1)
+            if reduceMotion {
+                drawn = next
+            } else {
+                withAnimation(Motion.valueChange) { drawn = next }
+            }
+        }
     }
 }
