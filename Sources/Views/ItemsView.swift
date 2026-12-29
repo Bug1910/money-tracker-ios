@@ -16,7 +16,7 @@ struct ItemsView: View {
     private func freshness(_ account: Snapshot.Account) -> String {
         guard !account.asOf.isEmpty, let days = Formats.daysFromToday(account.asOf) else { return "未更新" }
         if days >= 0 { return "已更新" }
-        return "\(-days) 天沒更新"
+        return "\(-days) 天未更新"
     }
 
     /// 逾期＝日期在今天之前且還沒繳（疑似已繳的不算）
@@ -35,7 +35,7 @@ struct ItemsView: View {
                 Section {
                     VStack(spacing: 8) {
                         Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(Theme.accent)
-                        Text("目前沒有事項").font(.headline).foregroundStyle(Theme.text)
+                        Text("目前無事項").font(.headline).foregroundStyle(Theme.text)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
@@ -77,7 +77,7 @@ struct ItemsView: View {
                 } header: {
                     Text("待確認")
                 } footer: {
-                    Text("這幾筆還缺分類或用途，電腦端整理時會問")
+                    Text("分類或用途待補，電腦端整理時確認")
                 }
                 .listRowBackground(Theme.card)
             }
@@ -121,7 +121,7 @@ struct ItemsView: View {
                 } header: {
                     Text("帳戶更新")
                 } footer: {
-                    Text("超過 30 天沒更新會標示")
+                    Text("超過 30 天未更新的帳戶另行標示")
                 }
                 .listRowBackground(Theme.card)
             }

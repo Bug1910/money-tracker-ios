@@ -1,5 +1,5 @@
-// 角色：App 的骨架（v6）。底下四個分頁：首頁／花費／事項／設定。
-// 前三頁底部都有一顆大大的「記一筆」按鈕（一步打開記帳畫面）；刪掉記帳後，按鈕上方會出現「復原」。
+// 角色：App 的骨架（v6）。底下四個分頁：首頁／支出／事項／設定。
+// 前三頁底部都有一顆大大的「記帳」按鈕（一步打開記帳畫面）；刪掉記帳後，按鈕上方會出現「復原」。
 // 還沒選資料夾或讀不到快照時，各分頁改顯示「尚無資料」引導去設定（記帳仍可用，會先存在手機）。
 import SwiftUI
 
@@ -20,15 +20,15 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $tab) {
             page(title: "首頁") { (snap: Snapshot) -> AnyView in
-                AnyView(HomeView(snapshot: snap, entries: store.visibleEntries))
+                AnyView(HomeView(snapshot: snap, entries: store.visibleEntries, isHomeTab: tab == .home, isCovered: showAdd))
             }
             .tabItem { Label("首頁", systemImage: "house") }
             .tag(AppTab.home)
 
-            page(title: "花費") { (snap: Snapshot) -> AnyView in
+            page(title: "支出") { (snap: Snapshot) -> AnyView in
                 AnyView(SpendView(snapshot: snap, store: store))
             }
-            .tabItem { Label("花費", systemImage: "chart.pie") }
+            .tabItem { Label("支出", systemImage: "chart.pie") }
             .tag(AppTab.spend)
 
             page(title: "事項") { (snap: Snapshot) -> AnyView in
@@ -82,7 +82,7 @@ struct RootView: View {
         return .notFound
     }
 
-    /// 每個分頁共用的外框：導覽列＋空狀態處理＋下拉重新讀取＋底部「記一筆」
+    /// 每個分頁共用的外框：導覽列＋空狀態處理＋下拉重新讀取＋底部「記帳」
     /// 已有資料再重新讀取時，大數字不閃爍，改在導覽列顯示小轉圈
     private func page(title: String, content: @escaping (Snapshot) -> AnyView) -> some View {
         NavigationStack {
@@ -118,7 +118,7 @@ struct RootView: View {
                         .foregroundStyle(Theme.text)
                     Spacer()
                     Button("復原") {
-                        withAnimation { store.undoRemove() }
+                        withAnimation(reduceMotion ? nil : .default) { store.undoRemove() }
                     }
                     .font(.subheadline.weight(.semibold))
                     .frame(minWidth: 44, minHeight: 44)
@@ -129,14 +129,14 @@ struct RootView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             Button(action: { showAdd = true }) {
-                Label("記一筆", systemImage: "plus")
+                Label("記帳", systemImage: "plus")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity, minHeight: 56)
                     .background(Theme.accent, in: Capsule())
             }
             .buttonStyle(PressableStyle())
-            .accessibilityHint("打開記帳畫面，只要輸入金額")
+            .accessibilityHint("開啟記帳畫面，僅需輸入金額")
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)

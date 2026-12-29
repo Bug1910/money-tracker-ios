@@ -1,7 +1,7 @@
-// 角色：記帳畫面（v6「只打金額」）。打開就是大數字鍵盤，打金額、按「存」就完成，其他都不用管。
+// 角色：記帳畫面（v6「只打金額」）。打開就是大數字鍵盤，打金額、按「儲存」就完成，其他都不用管。
 // 日期預設今天、分類交給電腦猜；想補分類／必要／備註／改日期，展開「更多」。
 // 存下去先進手機本機佇列（資料不會丟），再背景補寫雲端資料夾；寫不進去會在這裡用白話說明。
-// 存完：成功觸覺回饋＋打勾動畫，自動關閉；首頁「今天還能花」立刻反映。
+// 存完：成功觸覺回饋＋打勾動畫，自動關閉；首頁立刻反映。
 import SwiftUI
 import UIKit
 
@@ -80,7 +80,7 @@ struct AddEntryView: View {
             Button("取消") { dismiss() }
                 .frame(minWidth: 44, minHeight: 44, alignment: .leading)
             Spacer()
-            Text("記一筆").font(.headline).foregroundStyle(Theme.text)
+            Text("記帳").font(.headline).foregroundStyle(Theme.text)
             Spacer()
             Color.clear.frame(width: 44, height: 44)
         }
@@ -103,7 +103,7 @@ struct AddEntryView: View {
                     .contentTransition(.numericText())
                     .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: digits)
             }
-            Text(digits.isEmpty ? "輸入這筆花了多少" : "日期 " + dateLabel)
+            Text(digits.isEmpty ? "輸入金額" : "日期 " + dateLabel)
                 .font(.footnote)
                 .foregroundStyle(Theme.text2)
         }
@@ -114,7 +114,7 @@ struct AddEntryView: View {
     }
 
     private var dateLabel: String {
-        if Formats.dayString(date) == Formats.dayString(Date()) { return "今天" }
+        if Formats.dayString(date) == Formats.dayString(Date()) { return "今日" }
         return Formats.shortDate(Formats.dayString(date))
     }
 
@@ -134,12 +134,12 @@ struct AddEntryView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint(showMore ? "收起" : "展開")
+            .accessibilityHint(showMore ? "收合" : "展開")
 
             if showMore {
                 VStack(spacing: 12) {
                     Picker("分類", selection: $category) {
-                        Text("不分類").tag("")
+                        Text("未分類").tag("")
                         ForEach(categoryNames, id: \.self) { (name: String) in
                             Text(name).tag(name)
                         }
@@ -224,7 +224,7 @@ struct AddEntryView: View {
 
     private var saveButton: some View {
         Button(action: save) {
-            Text("存")
+            Text("儲存")
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(Theme.onAccent)
                 .frame(maxWidth: .infinity, minHeight: 56)
@@ -235,8 +235,8 @@ struct AddEntryView: View {
         .disabled(amountValue == nil || savedAmount != nil)
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .accessibilityLabel("存")
-        .accessibilityHint(amountValue == nil ? "先輸入金額" : "記下這一筆")
+        .accessibilityLabel("儲存")
+        .accessibilityHint(amountValue == nil ? "請先輸入金額" : "儲存本筆記帳")
     }
 
     private func save() {
@@ -258,7 +258,7 @@ struct AddEntryView: View {
                 .font(.system(size: 84))
                 .foregroundStyle(Theme.accent)
                 .transition(.scale)
-            Text("已記下").font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
+            Text("已記錄").font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
             Text(Formats.money(Double(amount))).font(.title.weight(.semibold).monospacedDigit()).foregroundStyle(Theme.text)
             if let notice = store.notice {
                 Text(notice)
@@ -272,6 +272,6 @@ struct AddEntryView: View {
         .background(Theme.bg)
         .transition(.opacity)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("已記下 " + Formats.money(Double(amount)) + " 元")
+        .accessibilityLabel("已記錄 " + Formats.money(Double(amount)) + " 元")
     }
 }

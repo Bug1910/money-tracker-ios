@@ -1,4 +1,4 @@
-// 角色：花費頁（v6）。舊的「分類」「分析」兩頁合在這裡。
+// 角色：支出頁（v6）。舊的「分類」「分析」兩頁合在這裡。
 // 上面一個切換：「本月」看各分類由大到小的長條（可選月份）；「近三個月」看各分類並排（快照有 recent3 就用，沒有就看三個月合計）。
 // 最下面是「最近記帳」：手機上記的最近幾筆，左滑可刪除（刪完下方會出現「復原」）。
 import SwiftUI
@@ -8,6 +8,7 @@ struct SpendView: View {
     let snapshot: Snapshot
     @ObservedObject var store: FolderStore
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var mode: Int = 0
     @State private var selectedMonth: String = ""
 
@@ -90,7 +91,7 @@ struct SpendView: View {
 
         Section("各項支出") {
             if sortedCategories.isEmpty {
-                Text("這個月還沒有支出紀錄").foregroundStyle(Theme.text2)
+                Text("尚無支出紀錄").foregroundStyle(Theme.text2)
             } else {
                 let top: Double = sortedCategories.first?.amount ?? 1
                 ForEach(sortedCategories) { (item: Snapshot.CategoryAmount) in
@@ -191,7 +192,7 @@ struct SpendView: View {
             let recent: [Snapshot.MonthBlock] = Array(snapshot.months.suffix(3))
             Section("每月支出") {
                 if recent.isEmpty {
-                    Text("還沒有資料").foregroundStyle(Theme.text2)
+                    Text("尚無資料").foregroundStyle(Theme.text2)
                 } else {
                     Chart(recent) { (m: Snapshot.MonthBlock) in
                         BarMark(
@@ -247,7 +248,7 @@ struct SpendView: View {
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             if canDelete(entry) {
                                 Button(role: .destructive) {
-                                    withAnimation { store.remove(entry) }
+                                    withAnimation(reduceMotion ? nil : .default) { store.remove(entry) }
                                 } label: {
                                     Label("刪除", systemImage: "trash")
                                 }
@@ -257,7 +258,7 @@ struct SpendView: View {
             } header: {
                 Text("最近記帳")
             } footer: {
-                Text("左滑可刪除；已進帳本的不能在這裡刪")
+                Text("左滑可刪除；已入帳項目無法於此刪除")
             }
             .listRowBackground(Theme.card)
         }

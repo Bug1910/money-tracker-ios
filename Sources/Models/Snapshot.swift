@@ -3,6 +3,7 @@
 // 每一欄都用「寬鬆讀法」：欄位缺少或型別不對只會讓該欄變空，不會讓 App 當掉。
 // v5 新增（DESIGN_v2）：liquid（可動用）、cards（卡費）、fixed_outflows（必定開支）、actions（待處理）、
 // accounts[].available、generated_time、reconcile_issues、stale_days；全部 optional，後端還沒給就退回舊畫面。
+// v8 新增（首頁）：week（本週與今日預算）、next_goal（下一個存錢目標）、holdings.after_cards（存款扣除卡費）。
 import Foundation
 
 private extension KeyedDecodingContainer {
@@ -42,6 +43,14 @@ struct Snapshot: Decodable {
     let cardMove: [String]
     /// 電腦端已配對進帳本的手動記帳 id；舊快照沒有這欄就是空陣列
     let matchedEntryIds: [String]
+    /// v8：本週預算與今日預算；nil ＝ 舊快照
+    let week: Week?
+    /// v8：下一個還沒存到的目標；nil 時要再看 nextGoalAllReached 才知道是「全部達成」還是「沒有這欄」
+    let nextGoal: NextGoal?
+    /// v8：next_goal 欄位存在而且是 null（電腦端表示目標全部達成）
+    let nextGoalAllReached: Bool
+    /// v8：nil ＝ 舊快照，目前餘額退回 assets.total
+    let holdings: Holdings?
 
     enum CodingKeys: String, CodingKey {
         case generatedAt = "generated_at"
@@ -55,6 +64,8 @@ struct Snapshot: Decodable {
         case fixedOutflows = "fixed_outflows"
         case cardMove = "card_move"
         case matchedEntryIds = "matched_entry_ids"
+        case week, holdings
+        case nextGoal = "next_goal"
     }
 
     init(from decoder: Decoder) throws {
@@ -80,6 +91,12 @@ struct Snapshot: Decodable {
         subscriptions = c.lenient([Subscription].self, .subscriptions) ?? []
         cardMove = c.lenient([String].self, .cardMove) ?? []
         matchedEntryIds = c.lenient([String].self, .matchedEntryIds) ?? []
+        week = c.lenient(Week.self, .week)
+        nextGoal = c.lenient(NextGoal.self, .nextGoal)
+        // 「欄位是 null」和「沒有欄位」在畫面上是兩回事，所以這裡要分開記
+        let goalIsNull: Bool? = try? c.decodeNil(forKey: .nextGoal)
+        nextGoalAllReached = c.contains(.nextGoal) && (goalIsNull ?? false)
+        holdings = c.lenient(Holdings.self, .holdings)
     }
 
     /// 這筆手動記帳電腦端配對進帳本了嗎（以快照清單為準；entries.json 自己的 matched 欄位也算）
@@ -120,6 +137,81 @@ struct Snapshot: Decodable {
             if found != nil { return found }
         }
         return months.last
+    }
+
+    /// v8：本週（週一到今天）生活費預算；數字全部由電腦端算好
+    struct Week: Decodable {
+        /// 本週週一 "yyyy-MM-dd"；快照不是今天時用來判斷有沒有跨週
+        let start: String?
+        let allowance: Double?
+        let spent: Double?
+        let left: Double?
+        let daysLeft: Int?
+        let perDay: Double?
+        /// "ok" / "warn" / "over"
+        let level: String?
+        /// 快照當天開始時本週剩餘 ÷ 本週剩幾天（含當天）；已用完＝0
+        let todayBudget: Double?
+        /// 快照當天帳本裡的生活支出
+        let todaySpent: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case start, allowance, spent, left, level
+            case daysLeft = "days_left"
+            case perDay = "per_day"
+            case todayBudget = "today_budget"
+            case todaySpent = "today_spent"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            start = c.lenient(String.self, .start)
+            allowance = c.lenient(Double.self, .allowance)
+            spent = c.lenient(Double.self, .spent)
+            left = c.lenient(Double.self, .left)
+            daysLeft = c.lenient(Int.self, .daysLeft)
+            perDay = c.lenient(Double.self, .perDay)
+            level = c.lenient(String.self, .level)
+            todayBudget = c.lenient(Double.self, .todayBudget)
+            todaySpent = c.lenient(Double.self, .todaySpent)
+        }
+    }
+
+    /// v8：下一個存錢目標
+    struct NextGoal: Decodable {
+        let label: String?
+        let target: Double?
+        /// 已存
+        let actual: Double?
+        /// 尚差（電腦端算好，App 不自己減）
+        let remaining: Double?
+        /// 進度百分比 0～100
+        let pct: Double?
+
+        enum CodingKeys: String, CodingKey { case label, target, actual, remaining, pct }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            label = c.lenient(String.self, .label)
+            target = c.lenient(Double.self, .target)
+            actual = c.lenient(Double.self, .actual)
+            remaining = c.lenient(Double.self, .remaining)
+            pct = c.lenient(Double.self, .pct)
+        }
+    }
+
+    /// v8：存款與卡費彙總（App 只用到扣除卡費後的金額）
+    struct Holdings: Decodable {
+        let afterCards: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case afterCards = "after_cards"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            afterCards = c.lenient(Double.self, .afterCards)
+        }
     }
 
     struct FreeMoney: Decodable {

@@ -13,15 +13,17 @@ struct SettingsView: View {
     @State private var pickingEntries = false
     @State private var logLines: [String] = []
 
+    /// 版本日期：發新版時跟 project.yml 的版本號一起改
+    private static let releaseDate: String = "2026-12-29"
+
     private var versionText: String {
         let info: [String: Any] = Bundle.main.infoDictionary ?? [:]
-        let short: String = (info["CFBundleShortVersionString"] as? String) ?? "—"
         let build: String = (info["CFBundleVersion"] as? String) ?? "—"
-        return short + "（" + build + "）"
+        return "v" + build + "（" + SettingsView.releaseDate + "）"
     }
 
     private var pendingFootnote: String {
-        if !store.pending.isEmpty { return "這些帳已先存在手機，可寫入時會自動補上" }
+        if !store.pending.isEmpty { return "已暫存於本機，可寫入時自動寫入" }
         if store.folderName == nil { return "尚未選擇資料來源" }
         if store.fileMode && store.entriesFileName == nil { return "尚未選擇記帳檔" }
         return "記帳皆已寫入"
@@ -42,7 +44,7 @@ struct SettingsView: View {
                     if store.fileMode {
                         LabeledContent("記帳檔", value: store.entriesFileName ?? "未選擇")
                     }
-                    Button((store.folderName == nil || store.fileMode) ? "選擇資料夾" : "換一個資料夾") { pickingFolder = true }
+                    Button((store.folderName == nil || store.fileMode) ? "選擇資料夾" : "變更資料夾") { pickingFolder = true }
                         .frame(minHeight: 44)
                         .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [UTType.folder], allowsMultipleSelection: false) { (result: Result<[URL], Error>) in
                             handlePick(result, use: { (url: URL) -> Void in store.setFolder(url) })
@@ -68,21 +70,21 @@ struct SettingsView: View {
 
                 Section {
                     LabeledContent("資料更新", value: dataTimeText)
-                    LabeledContent("手機讀取", value: timeText(store.readAt))
+                    LabeledContent("本機讀取", value: timeText(store.readAt))
                     Button("重新讀取") { store.reload() }
                         .disabled(store.folderName == nil || store.busy)
                         .frame(minHeight: 44)
                 } header: {
                     Text("資料")
                 } footer: {
-                    Text("資料由電腦端定時更新；在首頁往下拉也能重新讀取")
+                    Text("資料由電腦端定時更新；首頁下拉可重新讀取")
                 }
                 .listRowBackground(Theme.card)
 
                 Section {
                     LabeledContent("等待寫入", value: "\(store.pending.count) 筆")
                     if !store.pending.isEmpty {
-                        Button("立即補寫") { store.flushPending() }
+                        Button("立即寫入") { store.flushPending() }
                             .frame(minHeight: 44)
                     }
                 } header: {
@@ -97,16 +99,16 @@ struct SettingsView: View {
                 }
                 .listRowBackground(Theme.card)
 
-                Section("記錄（最近 50 行）") {
+                Section("紀錄（最近 50 行）") {
                     if logLines.isEmpty {
-                        Text("尚無記錄").foregroundStyle(Theme.text2)
+                        Text("尚無紀錄").foregroundStyle(Theme.text2)
                     } else {
                         Text(logLines.joined(separator: "\n"))
                             .font(.caption2.monospaced())
                             .foregroundStyle(Theme.text)
                             .textSelection(.enabled)
                     }
-                    Button("重新整理記錄") { logLines = AppLog.recent(50) }
+                    Button("重新整理紀錄") { logLines = AppLog.recent(50) }
                         .frame(minHeight: 44)
                 }
                 .listRowBackground(Theme.card)

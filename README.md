@@ -3,18 +3,18 @@
 一個只給自己用的記帳 App。電腦端程式把帳本算成 `snapshot.json`，放在雲端硬碟資料夾；
 手機 App 讀它、顯示數字，並把手動記帳寫進同資料夾的 `entries.json`，電腦端再配對進帳本。
 
-## 它在做什麼（v7）
+## 它在做什麼（v8）
 
-四個分頁，前三頁底部都有一顆大大的「記一筆」：
+四個分頁，前三頁底部都有一顆大大的「記帳」：
 
 | 分頁 | 內容 |
 |---|---|
-| 首頁 | 今天還能花多少（大數字＋今日已花圓環）、距發薪日幾天＋總共可花、錢花去哪（本月支出圓餅） |
-| 花費 | 切換「本月」（各分類長條）／「近三個月」（各分類並排）；底下是最近記帳，左滑可刪除、可復原 |
+| 首頁 | 由上到下四張卡：① 目前餘額（存款扣除卡費）＋存錢目標圓環 ② 今日預算（剩餘／已用圓環） ③ 可動用金額＋距發薪日 ④ 支出分布（本月圓餅與清單） |
+| 支出 | 切換「本月」（各分類長條）／「近三個月」（各分類並排）；底下是最近記帳，左滑可刪除、可復原 |
 | 事項 | 待處理、近期帳單（逾期才用紅色）、待確認、訂閱、帳戶更新 |
-| 設定 | 選資料來源（一個資料夾，或分別選資料檔與記帳檔）、資料更新時間、補寫還沒進雲端的記帳、版本、記錄 |
+| 設定 | 選資料來源（一個資料夾，或分別選資料檔與記帳檔）、資料更新時間、補寫還沒進雲端的記帳、版本、紀錄 |
 
-記帳＝只打金額：按「記一筆」→ 大數字鍵盤打金額 → 按「存」（兩步）。分類、必要、備註、日期收在「更多」裡。
+記帳＝只打金額：按「記帳」→ 大數字鍵盤輸入金額（例如 12,345）→ 按「儲存」（兩步）。分類、必要、備註、日期收在「更多」裡。
 存下去先進手機本機佇列，再補寫雲端資料夾的 `entries.json`（寫不進去也不會丟，之後自動補）。
 App 只寫 `entries.json`，**絕不改 `snapshot.json`**。
 
@@ -32,12 +32,12 @@ App 只寫 `entries.json`，**絕不改 `snapshot.json`**。
 | `Sources/MoneyTrackerApp.swift` | App 大門 |
 | `Sources/Models/Snapshot.swift` | 看懂 `snapshot.json`（寬鬆讀法，缺欄位不當掉） |
 | `Sources/Models/Entry.swift` | 手動記帳一筆的格式＋金額／日期格式化工具 |
-| `Sources/Models/BudgetCalc.swift` | 把未入帳的手動記帳先扣進「今天還能花」「總共可花」（只做加減） |
+| `Sources/Models/BudgetCalc.swift` | 把未入帳的手動記帳先扣進「目前餘額」「今日預算」「可動用金額」（只做加減） |
 | `Sources/Models/FolderStore.swift` | 記住資料來源（資料夾模式或檔案模式）、讀快照、記帳先進本機佇列再補寫 entries.json、刪除／復原 |
 | `Sources/Models/AppLog.swift` | App 自己的日誌（Documents/logs，留 7 天，不記金額店名帳號） |
-| `Sources/Views/RootView.swift` | 四分頁骨架、底部「記一筆」按鈕、刪除後的「復原」 |
+| `Sources/Views/RootView.swift` | 四分頁骨架、底部「記帳」按鈕、刪除後的「復原」 |
 | `Sources/Views/HomeView.swift` | 首頁 |
-| `Sources/Views/SpendView.swift` | 花費頁（本月／近三個月圖表＋最近記帳） |
+| `Sources/Views/SpendView.swift` | 支出頁（本月／近三個月圖表＋最近記帳） |
 | `Sources/Views/ItemsView.swift` | 事項頁 |
 | `Sources/Views/AddEntryView.swift` | 記帳畫面（大數字鍵盤，只打金額） |
 | `Sources/Views/SettingsView.swift` | 設定頁（第四個分頁） |

@@ -3,6 +3,7 @@
 // 讓首頁數字即時反映剛花的錢。公式本身由電腦端算好，這裡只做加減。
 // - 本月剩餘（BudgetFigures）：只扣「本月、未配對、非必要」（必要的已在預算裡）
 // - 可動用（LiquidFigures）：扣「本月、未配對」全部（現金已經出去了，不分必要／非必要）
+// - v8 首頁（HomeFigures）：目前餘額、存錢目標、今日預算
 import Foundation
 
 enum BudgetStatus {
@@ -19,12 +20,12 @@ struct UnsyncedEntries {
     let today: Double
     var all: Double { necessary + other }
 
-    static func make(snapshot: Snapshot, entries: [Entry]) -> UnsyncedEntries {
+    static func make(snapshot: Snapshot, entries: [Entry], now: Date = Date()) -> UnsyncedEntries {
         let monthKey: String = snapshot.currentMonth ?? ""
         var other: Double = 0
         var necessary: Double = 0
         var today: Double = 0
-        let todayKey: String = Formats.dayString(Date())
+        let todayKey: String = Formats.dayString(now)
         for entry in entries {
             if snapshot.isMatched(entry) { continue }
             let isToday: Bool = entry.date == todayKey
@@ -129,5 +130,147 @@ struct TodayFigures {
             ring = min(max(basePct + extra, 0), 100)
         }
         return TodayFigures(allowance: allowance, spentToday: spent, left: allowance - unsynced.today, ringPct: ring)
+    }
+}
+
+/// v8 首頁「存錢目標」區塊的三種狀態
+enum HomeGoalState {
+    /// 快照沒有 next_goal 欄位（舊快照）、內容格式不對，或對帳未通過：整塊不顯示
+    case hidden
+    /// next_goal 是 null：顯示「目標已全數達成」
+    case allReached
+    /// 下一個目標，欄位原樣顯示
+    case next(Snapshot.NextGoal)
+}
+
+/// v8 首頁「今日預算」卡的數字
+struct HomeTodayBudget {
+    /// 今日預算：今天的快照用 week.today_budget；不是今天但仍同一週的快照用 week.per_day
+    let budget: Double
+    /// 今日已用：今天的快照的 week.today_spent（不是今天的快照算 0）＋手機今天記、尚未配對的合計
+    let used: Double
+    /// 剩餘＝max(0, budget − used)
+    let remaining: Double
+    /// 已用完：week.level 是 "over"、budget ≤ 0，或本週已用（含今天未配對記帳）超過本週預算
+    let isUsedUp: Bool
+    /// 圓環比例 0～1：budget > 0 時為 used ÷ budget（夾在 0～1），否則 1
+    let ringRatio: Double
+    /// 來源說明「本週剩餘 X ÷ N 天」的 X；nil ＝ 這行不顯示（X ≤ 0 或缺資料）
+    let weekRemaining: Double?
+    /// 同一行的 N；weekRemaining 是 nil 時這個也是 nil（快照不是今天時兩個都是 nil）
+    let weekDaysLeft: Int?
+    /// 已用完時的說明「本週預算 X・已用 Y」的 X；缺資料是 nil
+    let weekAllowance: Double?
+    /// 同一行的 Y：week.spent ＋手機今天記、尚未配對的合計
+    let weekSpent: Double?
+    /// 「超出 Z」＝weekSpent − weekAllowance；沒有超出或缺資料是 nil
+    let weekOver: Double?
+}
+
+/// v8 首頁數字。電腦端算好的快照，App 只做加減（除了圓環比例）。
+/// 對帳未通過時一律不給數字：balance、today 是 nil，goal 是 .hidden，畫面看 isReconcileFailed 顯示原因。
+/// 可動用金額與距發薪日不在這裡，沿用 LiquidFigures。
+struct HomeFigures {
+    let isReconcileFailed: Bool
+    /// 快照的 generated_at 是不是今天
+    let isSnapshotToday: Bool
+    /// 目前餘額＝(holdings.after_cards，沒有就 assets.total) − 尚未配對記帳合計；兩個來源都沒有就是 nil。可能是負數
+    let balance: Double?
+    let goal: HomeGoalState
+    /// nil ＝ 今日預算卡不顯示（快照沒有 week、缺 today_budget／per_day，或舊快照已跨週）
+    let today: HomeTodayBudget?
+
+    static func make(snapshot: Snapshot, entries: [Entry], today: Date = Date()) -> HomeFigures {
+        let todayKey: String = Formats.dayString(today)
+        let isSnapshotToday: Bool = snapshot.generatedAt == todayKey
+        if snapshot.reconcileFailed {
+            return HomeFigures(isReconcileFailed: true, isSnapshotToday: isSnapshotToday, balance: nil, goal: .hidden, today: nil)
+        }
+        let unsynced: UnsyncedEntries = UnsyncedEntries.make(snapshot: snapshot, entries: entries, now: today)
+
+        let baseBalance: Double? = snapshot.holdings?.afterCards ?? snapshot.assets?.total
+        var balance: Double? = nil
+        if let base = baseBalance {
+            balance = base - unsynced.all
+        }
+
+        var goal: HomeGoalState = .hidden
+        if let next = snapshot.nextGoal {
+            goal = .next(next)
+        } else if snapshot.nextGoalAllReached {
+            goal = .allReached
+        }
+
+        return HomeFigures(
+            isReconcileFailed: false,
+            isSnapshotToday: isSnapshotToday,
+            balance: balance,
+            goal: goal,
+            today: todayBudget(week: snapshot.week, isSnapshotToday: isSnapshotToday, unsyncedToday: unsynced.today, today: today)
+        )
+    }
+
+    /// today 是否落在 start（週一，"yyyy-MM-dd"）起算的七天內；start 缺或格式不對回 false
+    private static func isInWeek(start: String?, today: Date) -> Bool {
+        guard let start = start else { return false }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone.current
+        f.dateFormat = "yyyy-MM-dd"
+        guard let first = f.date(from: start) else { return false }
+        let cal = Calendar.current
+        let from: Date = cal.startOfDay(for: first)
+        let to: Date = cal.startOfDay(for: today)
+        guard let offset = cal.dateComponents([.day], from: from, to: to).day else { return false }
+        return offset >= 0 && offset < 7
+    }
+
+    private static func todayBudget(week: Snapshot.Week?, isSnapshotToday: Bool, unsyncedToday: Double, today: Date) -> HomeTodayBudget? {
+        guard let week = week else { return nil }
+        // 舊快照只在同一週內沿用；跨週後那週的預算已不適用
+        if !isSnapshotToday && !isInWeek(start: week.start, today: today) { return nil }
+        let source: Double? = isSnapshotToday ? week.todayBudget : week.perDay
+        guard let budget = source else { return nil }
+        // 快照不是今天的：裡面的「今天已用」是別天的，不能算進今天
+        let snapshotSpent: Double = isSnapshotToday ? (week.todaySpent ?? 0) : 0
+        let used: Double = snapshotSpent + unsyncedToday
+        var weekSpent: Double? = nil
+        if let spent = week.spent {
+            weekSpent = spent + unsyncedToday
+        }
+        var weekOver: Double? = nil
+        if let spent = weekSpent, let allowance = week.allowance, spent > allowance {
+            weekOver = spent - allowance
+        }
+        let isUsedUp: Bool = week.level == "over" || budget <= 0 || weekOver != nil
+        // 本週已用完時剩餘一律是 0（舊快照的 per_day 可能仍大於 0）
+        let remaining: Double = isUsedUp ? 0 : max(0, budget - used)
+        var ringRatio: Double = 1
+        if budget > 0 {
+            ringRatio = min(1, max(0, used / budget))
+        }
+        var weekRemaining: Double? = nil
+        var weekDaysLeft: Int? = nil
+        // 快照不是今天時，剩幾天已經對不上，整行不顯示
+        if isSnapshotToday, let left = week.left, let days = week.daysLeft, days > 0 {
+            // week.left 已扣掉快照當天的支出；加回去才是「今天開始時」的本週剩餘
+            let atStart: Double = left + snapshotSpent
+            if atStart > 0 {
+                weekRemaining = atStart
+                weekDaysLeft = days
+            }
+        }
+        return HomeTodayBudget(
+            budget: budget,
+            used: used,
+            remaining: remaining,
+            isUsedUp: isUsedUp,
+            ringRatio: ringRatio,
+            weekRemaining: weekRemaining,
+            weekDaysLeft: weekDaysLeft,
+            weekAllowance: week.allowance,
+            weekSpent: weekSpent,
+            weekOver: weekOver
+        )
     }
 }

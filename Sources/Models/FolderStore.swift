@@ -20,8 +20,8 @@ enum FolderError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noFolder: return "尚未選擇資料夾"
-        case .notArray: return "entries.json 內容不是陣列，未寫入"
+        case .noFolder: return "尚未選擇資料來源"
+        case .notArray: return "entries.json 格式錯誤（內容非陣列），未寫入"
         case .wrongEntriesName: return "請選取名稱為 entries.json 的檔案"
         case .wrongSnapshotName: return "請選取名稱為 snapshot.json 的檔案"
         case .entriesMissing: return "記帳檔不存在或尚未下載完成，未寫入；請確認電腦端已建立 entries.json 後重新選取"
@@ -243,7 +243,7 @@ final class FolderStore: ObservableObject {
             self.showInfo("讀取完成")
             if let entriesError = result.entriesError {
                 AppLog.writeError("讀記帳檔", entriesError)
-                self.notice = "記帳檔暫時讀不到，記帳會先存在手機。"
+                self.notice = "記帳檔暫時無法讀取，記帳將暫存於本機。"
             }
             self.flushPending()
         })
@@ -285,11 +285,11 @@ final class FolderStore: ObservableObject {
         do {
             src = try resolveSource()
         } catch {
-            notice = "尚未選擇資料夾，已先存在手機。到「設定」選好資料夾後會自動補寫。"
+            notice = "尚未選擇資料來源，已暫存於本機。選擇資料來源後自動寫入。"
             return
         }
         guard let url = src.entriesURL else {
-            notice = "尚未選擇記帳檔，已先存在手機。到「設定」選好記帳檔後會自動補寫。"
+            notice = "尚未選擇記帳檔，已暫存於本機。選擇記帳檔後自動寫入。"
             return
         }
         flushing = true
@@ -314,7 +314,7 @@ final class FolderStore: ObservableObject {
                     self.entries = list
                     AppLog.write("記帳寫入完成 共 " + String(list.count) + " 筆")
                     if landed.count < batchIDs.count {
-                        self.notice = "部分記帳尚未寫入，已先存在手機，之後會自動補寫。"
+                        self.notice = "部分記帳尚未寫入，已暫存於本機，之後自動寫入。"
                     } else {
                         self.notice = nil
                     }
@@ -322,7 +322,7 @@ final class FolderStore: ObservableObject {
                     if self.pending.contains(where: { (e: Entry) -> Bool in !batchIDs.contains(e.id) }) { self.flushPending() }
                 case .failure(let error):
                     AppLog.writeError("記帳寫入", error)
-                    self.notice = "雲端資料夾暫時寫不進去，已先存在手機，之後會自動補寫。"
+                    self.notice = "記帳檔暫時無法寫入，已暫存於本機，之後自動寫入。"
                 }
             }
         }
@@ -347,7 +347,7 @@ final class FolderStore: ObservableObject {
             if before.contains(where: { (e: Entry) -> Bool in e.id == entry.id }) {
                 entries = before
                 lastRemoved = nil
-                notice = "刪除沒有成功，目前沒有可寫入的記帳檔。"
+                notice = "刪除未完成，目前無可寫入的記帳檔。"
             }
             return
         }
@@ -370,7 +370,7 @@ final class FolderStore: ObservableObject {
                     AppLog.writeError("刪除記帳", error)
                     self.entries = before
                     self.lastRemoved = nil
-                    self.notice = "刪除沒有成功，雲端資料夾暫時寫不進去，請稍後再試。"
+                    self.notice = "刪除未完成，記帳檔暫時無法寫入，請稍後再試。"
                 }
             }
         }
@@ -543,7 +543,7 @@ final class FolderStore: ObservableObject {
         let ns = error as NSError
         var text = "\(ns.domain) \(ns.code)\n\(ns.localizedDescription)"
         if let under = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
-            text += "\n底層：\(under.domain) \(under.code) \(under.localizedDescription)"
+            text += "\n詳細原因：\(under.domain) \(under.code) \(under.localizedDescription)"
         }
         if error is DecodingError {
             text += "\n\(error)"
