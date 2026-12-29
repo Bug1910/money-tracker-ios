@@ -1,6 +1,7 @@
 // 角色：App 自己的「日誌員」。
 // 把開 App、讀取、記帳、錯誤這些事件一行一行記進 App 的 Documents/logs/app_YYYYMMDD.log，
-// 每行開頭帶時間；超過 7 天的舊檔在啟動時自動刪。設定頁可看最近 50 行。
+// 每行開頭帶時間；超過 7 天的舊檔在啟動時自動刪。
+// 檔案裡存原始代碼；設定頁另外轉成一般說明（今天與昨天），原始內容收在「詳細資訊」。
 // 🔴 隱私：只記事件名稱、筆數、錯誤代碼；不記金額、店名、帳號、資料夾路徑、備註內容。
 import Foundation
 
@@ -69,6 +70,65 @@ enum AppLog {
                 }
             }
         }
+    }
+
+    /// 把錯誤的 domain 與 code 換成給使用者看的一句話
+    static func friendlyError(_ domain: String, _ code: Int) -> String {
+        if domain.hasSuffix("FolderError") {
+            // 沒有附帶值的 enum，code 就是宣告順序（見 FolderStore.swift 的 FolderError）
+            switch code {
+            case 0: return "尚未選擇資料來源"
+            case 1: return "記帳檔格式錯誤"
+            case 2: return "請選取 entries.json"
+            case 3: return "請選取 snapshot.json"
+            case 4: return "找不到記帳檔或尚未下載完成"
+            default: break
+            }
+        }
+        if domain == "NSFileProviderErrorDomain" {
+            return "無法讀取雲端檔案，請確認雲端硬碟已登入正確帳號"
+        }
+        if domain == NSCocoaErrorDomain {
+            switch code {
+            case 4, 260: return "找不到檔案，請重新選取"
+            case 257, 513: return "沒有檔案存取權限，請重新選取"
+            case 3840, 4864, 4865: return "資料檔格式錯誤"
+            default: break
+            }
+        }
+        return "操作未完成，請稍後再試"
+    }
+
+    /// 一行紀錄換成「MM-dd HH:mm　說明」；認不得的格式原樣回傳
+    static func display(_ line: String) -> String {
+        // 行首固定是 "yyyy-MM-dd HH:mm:ss "（20 個字）
+        guard line.count > 20 else { return line }
+        let time: String = String(line.prefix(16).suffix(11))
+        var message: String = String(line.dropFirst(20))
+        let parts: [String] = message.split(separator: " ").map { (s: Substring) -> String in String(s) }
+        if parts.count >= 4, parts[0] == "錯誤", let code = Int(parts[parts.count - 1]) {
+            let context: String = parts[1]
+            // 本機儲存失敗跟雲端檔案無關，不能叫使用者重新選檔（舊紀錄的情境字是「存佇列」）
+            if context == "存佇列" || context == "儲存待寫入資料" {
+                message = "本機儲存失敗"
+            } else {
+                message = context + "：" + friendlyError(parts[parts.count - 2], code)
+            }
+        }
+        message = message.replacingOccurrences(of: "記帳加入佇列 佇列", with: "記帳暫存 待寫入")
+        return time + "　" + message
+    }
+
+    /// 只留今天與昨天的行，轉成一般說明，最多 limit 行
+    static func displayRecent(_ lines: [String], limit: Int) -> [String] {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        let now = Date()
+        let today: String = f.string(from: now)
+        let yesterday: String = f.string(from: Calendar.current.date(byAdding: .day, value: -1, to: now) ?? now)
+        let kept: [String] = lines.filter { (line: String) -> Bool in line.hasPrefix(today) || line.hasPrefix(yesterday) }
+        return kept.suffix(limit).map { (line: String) -> String in display(line) }
     }
 
     /// 最近 count 行（跨日期由新檔往舊檔補）

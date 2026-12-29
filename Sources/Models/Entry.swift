@@ -48,6 +48,17 @@ struct Entry: Identifiable {
 }
 
 enum Formats {
+    /// 分類的顯示名稱：電腦端的「(未分類)」與空白一律顯示「未分類」
+    static func category(_ raw: String) -> String {
+        return (raw.isEmpty || raw == "(未分類)") ? "未分類" : raw
+    }
+
+    /// 占比取整數；有金額卻會印成 0% 的顯示「<1%」（%.0f 會把 0.5 印成 0）
+    static func percent(_ pct: Double, amount: Double) -> String {
+        if amount > 0 && pct <= 0.5 { return "<1%" }
+        return String(format: "%.0f%%", pct)
+    }
+
     static func money(_ value: Double?) -> String {
         guard let value = value else { return "—" }
         let f = NumberFormatter()

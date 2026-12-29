@@ -8,7 +8,7 @@
 // 4. 刪除／復原：只動「還沒被電腦配對」的筆；寫入全部排在同一條序列佇列，不會互相踩。
 // 5. 資料來源兩種（v7）：資料夾模式（選一個資料夾）或檔案模式（snapshot.json 與 entries.json 各選一次）。
 //    實機發現有些雲端硬碟在選擇器裡不能選資料夾，所以加檔案模式；檔案模式下 App 不能自己在旁邊建新檔，entries.json 要電腦端先建好。
-// 出錯時把系統錯誤原文（domain／code／說明）放在設定頁，方便實機除錯。
+// 出錯時設定頁顯示一般說明；系統錯誤原文（domain／code／說明）收在「詳細資訊」，方便實機除錯。
 import Foundation
 
 enum FolderError: LocalizedError {
@@ -21,7 +21,7 @@ enum FolderError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noFolder: return "尚未選擇資料來源"
-        case .notArray: return "entries.json 格式錯誤（內容非陣列），未寫入"
+        case .notArray: return "entries.json 格式錯誤（內容格式不符），未寫入"
         case .wrongEntriesName: return "請選取名稱為 entries.json 的檔案"
         case .wrongSnapshotName: return "請選取名稱為 snapshot.json 的檔案"
         case .entriesMissing: return "記帳檔不存在或尚未下載完成，未寫入；請確認電腦端已建立 entries.json 後重新選取"
@@ -70,6 +70,8 @@ final class FolderStore: ObservableObject {
     /// 剛刪掉的那一筆，畫面顯示「復原」用
     @Published var lastRemoved: Entry?
     @Published var message: String?
+    /// 錯誤的系統原文（nil ＝ 沒有），設定頁收在「詳細資訊」
+    @Published var detail: String?
     @Published var isError = false
     @Published var busy = false
 
@@ -273,7 +275,7 @@ final class FolderStore: ObservableObject {
         )
         pending.append(entry)
         FolderStore.savePending(pending)
-        AppLog.write("記帳加入佇列 佇列 " + String(pending.count) + " 筆")
+        AppLog.write("記帳暫存 待寫入 " + String(pending.count) + " 筆")
         flushPending()
         return entry
     }
@@ -529,18 +531,26 @@ final class FolderStore: ObservableObject {
             let data = try JSONSerialization.data(withJSONObject: array, options: [.prettyPrinted, .sortedKeys])
             try data.write(to: url, options: [])
         } catch {
-            AppLog.writeError("存佇列", error)
+            AppLog.writeError("儲存待寫入資料", error)
         }
     }
 
     private func showInfo(_ text: String) {
         message = text
+        detail = nil
         isError = false
     }
 
     func showError(_ error: Error) {
-        AppLog.writeError("操作失敗", error)
         let ns = error as NSError
+        // 外層常是一般的檔案錯誤，底層才是雲端硬碟的錯誤：畫面與紀錄都用底層的代碼，才提示得到檢查帳號
+        var cause: NSError = ns
+        if ns.domain != "NSFileProviderErrorDomain",
+           let under = ns.userInfo[NSUnderlyingErrorKey] as? NSError,
+           under.domain == "NSFileProviderErrorDomain" {
+            cause = under
+        }
+        AppLog.writeError("操作失敗", cause)
         var text = "\(ns.domain) \(ns.code)\n\(ns.localizedDescription)"
         if let under = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
             text += "\n詳細原因：\(under.domain) \(under.code) \(under.localizedDescription)"
@@ -548,7 +558,14 @@ final class FolderStore: ObservableObject {
         if error is DecodingError {
             text += "\n\(error)"
         }
-        message = text
+        detail = text
+        if error is FolderError {
+            message = error.localizedDescription
+        } else if error is DecodingError {
+            message = "資料檔格式錯誤"
+        } else {
+            message = AppLog.friendlyError(cause.domain, cause.code)
+        }
         isError = true
     }
 }

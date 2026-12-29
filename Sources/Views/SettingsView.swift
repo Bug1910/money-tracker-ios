@@ -2,7 +2,7 @@
 // 資料來源兩種（v7）：選一個資料夾，或分別選資料檔（snapshot.json）與記帳檔（entries.json）。
 // 有些雲端硬碟在系統選擇器裡不提供選資料夾（顯示成灰色），所以多了選檔案這條路。
 // 三個選擇器各掛在自己的按鈕上：同一個畫面元件掛多個選擇器時只有最後一個會生效。
-// 系統錯誤原文放在最下面的「狀態」，方便實機除錯；平常用不到。
+// 紀錄與系統錯誤原文預設收合：平常只看一般說明，實機除錯時展開「詳細資訊」。
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -12,9 +12,12 @@ struct SettingsView: View {
     @State private var pickingSnapshot = false
     @State private var pickingEntries = false
     @State private var logLines: [String] = []
+    @State private var showLog = false
+    @State private var showLogDetail = false
+    @State private var showErrorDetail = false
 
     /// 版本日期：發新版時跟 project.yml 的版本號一起改
-    private static let releaseDate: String = "2026-12-29"
+    private static let releaseDate: String = "2026-12-30"
 
     private var versionText: String {
         let info: [String: Any] = Bundle.main.infoDictionary ?? [:]
@@ -99,34 +102,16 @@ struct SettingsView: View {
                 }
                 .listRowBackground(Theme.card)
 
-                Section("紀錄（最近 50 行）") {
-                    if logLines.isEmpty {
-                        Text("尚無紀錄").foregroundStyle(Theme.text2)
-                    } else {
-                        Text(logLines.joined(separator: "\n"))
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(Theme.text)
-                            .textSelection(.enabled)
-                    }
-                    Button("重新整理紀錄") { logLines = AppLog.recent(50) }
-                        .frame(minHeight: 44)
-                }
-                .listRowBackground(Theme.card)
+                logSection
 
-                if let message = store.message {
-                    Section {
-                        Text(message)
-                            .font(.footnote.monospaced())
-                            .foregroundStyle(Theme.text)
-                            .textSelection(.enabled)
-                    } header: {
-                        Text(store.isError ? "錯誤" : "狀態")
-                    }
-                    .listRowBackground(Theme.card)
-                }
+                statusSection
             }
             .scrollContentBackground(.hidden)
             .background(Theme.bg.ignoresSafeArea())
+            // 底部墊一層不透明底色，清單文字才不會從分頁列後面透出來
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: 0).background(Theme.bg)
+            }
             .onAppear { logLines = AppLog.recent(50) }
             .navigationTitle("設定")
             .overlay {
@@ -134,6 +119,64 @@ struct SettingsView: View {
                     ProgressView()
                 }
             }
+        }
+    }
+
+    private var logSection: some View {
+        let recent: [String] = AppLog.displayRecent(logLines, limit: 20)
+        let emptyText: String = logLines.isEmpty ? "尚無紀錄" : "近兩日無紀錄"
+        // 最小高度放在標籤上：套在整個 DisclosureGroup 外面，展開的內容會跟標題擠成同一列
+        return Section("紀錄") {
+            DisclosureGroup(isExpanded: $showLog) {
+                if recent.isEmpty {
+                    Text(emptyText).foregroundStyle(Theme.text2)
+                } else {
+                    Text(recent.joined(separator: "\n"))
+                        .font(.footnote)
+                        .foregroundStyle(Theme.text)
+                        .textSelection(.enabled)
+                }
+                if !logLines.isEmpty {
+                    DisclosureGroup(isExpanded: $showLogDetail) {
+                        Text(logLines.joined(separator: "\n"))
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(Theme.text)
+                            .textSelection(.enabled)
+                    } label: {
+                        Text("詳細資訊").frame(minHeight: 44)
+                    }
+                }
+                Button("重新整理紀錄") { logLines = AppLog.recent(50) }
+                    .frame(minHeight: 44)
+            } label: {
+                Text("最近紀錄").frame(minHeight: 44)
+            }
+        }
+        .listRowBackground(Theme.card)
+    }
+
+    @ViewBuilder
+    private var statusSection: some View {
+        if let message = store.message {
+            Section {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.text)
+                    .textSelection(.enabled)
+                if let detail = store.detail {
+                    DisclosureGroup(isExpanded: $showErrorDetail) {
+                        Text(detail)
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(Theme.text)
+                            .textSelection(.enabled)
+                    } label: {
+                        Text("詳細資訊").frame(minHeight: 44)
+                    }
+                }
+            } header: {
+                Text(store.isError ? "錯誤" : "狀態")
+            }
+            .listRowBackground(Theme.card)
         }
     }
 

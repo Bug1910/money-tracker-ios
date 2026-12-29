@@ -30,7 +30,7 @@ struct AddEntryView: View {
         var names: [String] = []
         if let snap = store.snapshot {
             for month in snap.months {
-                for item in month.categories where !names.contains(item.name) {
+                for item in month.categories where item.name != "(未分類)" && item.name != "未分類" && !names.contains(item.name) {
                     names.append(item.name)
                 }
             }

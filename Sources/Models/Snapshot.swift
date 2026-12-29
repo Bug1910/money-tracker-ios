@@ -302,6 +302,14 @@ struct Snapshot: Decodable {
             todaySpentPct = c.lenient(Double.self, .todaySpentPct)
             todayOver = c.lenient(Bool.self, .todayOver)
         }
+
+        /// 畫面上的「距發薪日」：next_payday 減手機今天；沒有或格式不對才用快照的 days_to_payday。
+        /// 發薪日已過（資料沒更新）回 0。只供顯示；每日額度等金額的除法仍用快照的 daysToPayday
+        var daysToPaydayFromToday: Int? {
+            if let next = nextPayday, let days = Formats.daysFromToday(next) { return max(0, days) }
+            guard let days = daysToPayday else { return nil }
+            return max(0, days)
+        }
     }
 
     /// v6：本月支出圓餅。segments 是前幾大類，rest 是其餘合併；欄位缺了就是空
@@ -504,7 +512,7 @@ struct Snapshot: Decodable {
             self.target = target
         }
 
-        /// 左側 2～4 字標籤（規格 3.2）；不認得的 kind 當「待辦」
+        /// 左側 2～4 字標籤（規格 3.2）；不認得的 kind 當「事項」
         var label: String {
             switch kind {
             case "pay": return "待繳"
@@ -512,7 +520,7 @@ struct Snapshot: Decodable {
             case "confirm": return "待確認"
             case "data": return "待補資料"
             case "setup": return "設定"
-            default: return "待辦"
+            default: return "事項"
             }
         }
     }

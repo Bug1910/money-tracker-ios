@@ -69,7 +69,7 @@ struct SpendView: View {
         Section {
             Picker("月份", selection: $selectedMonth) {
                 ForEach(monthKeys, id: \.self) { (key: String) in
-                    Text(key).tag(key)
+                    Text(monthLabel(key)).tag(key)
                 }
             }
             .pickerStyle(.menu)
@@ -97,7 +97,7 @@ struct SpendView: View {
                 ForEach(sortedCategories) { (item: Snapshot.CategoryAmount) in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text(item.name).foregroundStyle(Theme.text)
+                            Text(Formats.category(item.name)).foregroundStyle(Theme.text)
                             if item.necessary {
                                 Text("必要").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text2)
                                     .padding(.horizontal, 6).padding(.vertical, 1)
@@ -106,7 +106,7 @@ struct SpendView: View {
                             Spacer()
                             Text(Formats.money(item.amount)).monospacedDigit().foregroundStyle(Theme.text)
                             if let pct = item.pct {
-                                Text(String(format: "%.0f%%", pct))
+                                Text(Formats.percent(pct, amount: item.amount))
                                     .font(.footnote.monospacedDigit())
                                     .foregroundStyle(Theme.text2)
                                     .frame(minWidth: 40, alignment: .trailing)
@@ -133,7 +133,9 @@ struct SpendView: View {
 
     private func monthLabel(_ key: String) -> String {
         guard key.count >= 7, let n = Int(String(key.suffix(2))) else { return key }
-        return "\(n) 月"
+        let year: String = String(key.prefix(4))
+        let current: String = String((snapshot.currentMonth ?? snapshot.months.last?.month ?? "").prefix(4))
+        return year == current ? "\(n) 月" : "\(year) 年 \(n) 月"
     }
 
     @ViewBuilder
@@ -176,7 +178,7 @@ struct SpendView: View {
 
                 ForEach(rows) { (row: Snapshot.Recent3Row) in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(row.name).foregroundStyle(Theme.text)
+                        Text(Formats.category(row.name)).foregroundStyle(Theme.text)
                         Text(zip(labels, row.amounts).map { (pair: (String, Double)) -> String in
                             pair.0 + " " + Formats.money(pair.1)
                         }.joined(separator: "　"))
@@ -225,15 +227,15 @@ struct SpendView: View {
         for row in rows {
             for (i, label) in labels.enumerated() {
                 let amount: Double = i < row.amounts.count ? max(row.amounts[i], 0) : 0
-                list.append(BarPoint(id: row.name + "|" + label, name: row.name, month: label, amount: amount))
+                list.append(BarPoint(id: row.name + "|" + label, name: Formats.category(row.name), month: label, amount: amount))
             }
         }
         return list
     }
 
-    /// 同一個藍色由淺到深：越新的月份越深
+    /// 三階藍色：越新的月份對比越高
     private func threeMonthColors(count: Int) -> [Color] {
-        let all: [Color] = [Theme.accent.opacity(0.3), Theme.accent.opacity(0.6), Theme.accent]
+        let all: [Color] = [Theme.bar1, Theme.bar2, Theme.bar3]
         return Array(all.suffix(max(count, 1)))
     }
 
@@ -277,7 +279,7 @@ struct SpendView: View {
     private func entryRow(_ entry: Entry) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.category.isEmpty ? "未分類" : entry.category).foregroundStyle(Theme.text)
+                Text(Formats.category(entry.category)).foregroundStyle(Theme.text)
                 Text(Formats.shortDate(entry.date) + "　" + statusText(entry))
                     .font(.footnote)
                     .foregroundStyle(Theme.text2)

@@ -19,7 +19,7 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            page(title: "首頁") { (snap: Snapshot) -> AnyView in
+            page(title: "首頁", inlineTitle: true) { (snap: Snapshot) -> AnyView in
                 AnyView(HomeView(snapshot: snap, entries: store.visibleEntries, isHomeTab: tab == .home, isCovered: showAdd))
             }
             .tabItem { Label("首頁", systemImage: "house") }
@@ -84,7 +84,8 @@ struct RootView: View {
 
     /// 每個分頁共用的外框：導覽列＋空狀態處理＋下拉重新讀取＋底部「記帳」
     /// 已有資料再重新讀取時，大數字不閃爍，改在導覽列顯示小轉圈
-    private func page(title: String, content: @escaping (Snapshot) -> AnyView) -> some View {
+    /// inlineTitle：首頁固定用置中小標題，讀取中與有資料時樣式一致
+    private func page(title: String, inlineTitle: Bool = false, content: @escaping (Snapshot) -> AnyView) -> some View {
         NavigationStack {
             Group {
                 if let snap = store.snapshot {
@@ -95,6 +96,7 @@ struct RootView: View {
                 }
             }
             .navigationTitle(title)
+            .navigationBarTitleDisplayMode(inlineTitle ? .inline : .automatic)
             .refreshable { store.reload() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

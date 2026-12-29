@@ -1,7 +1,8 @@
 // 角色：首頁（v8）。由上到下：
 // ① 目前餘額＋存錢目標（刻度圓環）  ② 今日預算（剩餘／已用圓環）  ③ 可動用金額＋距發薪日  ④ 支出分布
-// 數字全部來自電腦端快照；App 只把「手機上剛記、電腦尚未配對」的記帳加減進去（見 BudgetCalc.swift 的 HomeFigures）。
-// 預算用完以中性色呈現，紅色只留給帳單逾期。
+// 金額全部來自電腦端快照；App 只把「手機上剛記、電腦尚未配對」的記帳加減進去（見 BudgetCalc.swift 的 HomeFigures）。
+// 距發薪日的天數照手機當天日期算；快照不是今天時，今日預算與可動用金額兩張卡標出資料日期。
+// 預算用完以中性色呈現。
 import SwiftUI
 import Charts
 
@@ -41,17 +42,18 @@ struct HomeView: View {
 
     private func scroll(figures: HomeFigures, visible: CGFloat, below: CGFloat) -> some View {
         let push = foldPush(hasToday: figures.today != nil, visible: visible, below: below)
+        let tag: String? = dataTag(isSnapshotToday: figures.isSnapshotToday)
         return ScrollView {
             VStack(spacing: 10) {
                 HomeBalanceCard(figures: figures, notice: notice(isSnapshotToday: figures.isSnapshotToday), paused: isPaused)
                     .measureHeight(1, into: $cardHeights)
                     .modifier(RiseIn(delay: 0))
                 if let today = figures.today {
-                    HomeTodayCard(today: today, paused: isPaused)
+                    HomeTodayCard(today: today, dataTag: tag, paused: isPaused)
                         .measureHeight(2, into: $cardHeights)
                         .modifier(RiseIn(delay: 0.06))
                 }
-                paydayCard
+                paydayCard(dataTag: tag)
                     .measureHeight(3, into: $cardHeights)
                     .modifier(RiseIn(delay: 0.12))
                     .padding(.top, push.payday)
@@ -89,40 +91,51 @@ struct HomeView: View {
     /// 資料過期、日期不明的提醒；不是今天的快照至少標出資料日期。對帳未通過另有說明
     private func notice(isSnapshotToday: Bool) -> String? {
         if snapshot.reconcileFailed { return nil }
-        if let issue = snapshot.dataIssue { return issue }
+        if let issue = snapshot.dataIssue {
+            // 過期太久的提醒只寫天數，這裡補上日期
+            if snapshot.staleByDays != nil, let stamp = snapshot.generatedAt {
+                return issue + "（資料日期 " + Formats.shortDate(stamp) + "）"
+            }
+            return issue
+        }
         if !isSnapshotToday, let stamp = snapshot.generatedAt {
             return "資料日期 " + Formats.shortDate(stamp)
         }
         return nil
     }
 
+    /// 卡片標題旁的「MM/DD 資料」；快照是今天、日期不明或對帳未通過（不給金額）時沒有
+    private func dataTag(isSnapshotToday: Bool) -> String? {
+        if isSnapshotToday || snapshot.reconcileFailed { return nil }
+        guard let stamp = snapshot.generatedAt, Formats.daysFromToday(stamp) != nil else { return nil }
+        return Formats.shortDate(stamp) + " 資料"
+    }
+
     // MARK: - ③ 可動用金額與距發薪日
 
-    private var paydayCard: some View {
+    private func paydayCard(dataTag: String?) -> some View {
         let figures: LiquidFigures? = LiquidFigures.make(snapshot: snapshot, entries: shownEntries)
         let available: Double? = snapshot.reconcileFailed ? nil : figures?.available
         let isShort: Bool = (available ?? 0) < 0
-        let days: Int? = snapshot.liquid?.daysToPayday
+        let days: Int? = snapshot.liquid?.daysToPaydayFromToday
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 12) {
-                availableCell(available: available, isShort: isShort)
+                availableCell(available: available, isShort: isShort, dataTag: dataTag)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 paydayCell(days: days)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             VStack(alignment: .leading, spacing: 6) {
-                availableCell(available: available, isShort: isShort)
+                availableCell(available: available, isShort: isShort, dataTag: dataTag)
                 paydayCell(days: days)
             }
         }
         .mtCard(vertical: 10)
     }
 
-    private func availableCell(available: Double?, isShort: Bool) -> some View {
+    private func availableCell(available: Double?, isShort: Bool, dataTag: String?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(isShort ? "不足金額" : "可動用金額")
-                .font(.footnote)
-                .foregroundStyle(Theme.text2)
+            HomeCardTitle(title: isShort ? "不足金額" : "可動用金額", font: .footnote, color: Theme.text2, tag: dataTag)
             NumberText(value: available.map { (v: Double) -> Double in abs(v) }, font: .title3.weight(.semibold))
             Text(available == nil ? "尚無資料" : (isShort ? "發薪前不足" : "發薪前可支用"))
                 .font(.caption)
@@ -203,7 +216,7 @@ struct HomeView: View {
                 ForEach(slices) { (s: SpendSlice) in
                     HStack(spacing: 10) {
                         Circle().fill(s.color).frame(width: 10, height: 10).accessibilityHidden(true)
-                        Text(s.name).foregroundStyle(Theme.text)
+                        Text(Formats.category(s.name)).foregroundStyle(Theme.text)
                         Spacer()
                         Text(Formats.money(s.amount))
                             .monospacedDigit()
@@ -211,7 +224,7 @@ struct HomeView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                             .layoutPriority(1)
-                        Text(pctText(s.pct))
+                        Text(pctText(s.pct, amount: s.amount))
                             .font(.footnote.monospacedDigit())
                             .foregroundStyle(Theme.text2)
                             .lineLimit(1)
@@ -228,7 +241,7 @@ struct HomeView: View {
                 ForEach(fallbackCategories) { (c: Snapshot.CategoryAmount) in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text(c.name).foregroundStyle(Theme.text)
+                            Text(Formats.category(c.name)).foregroundStyle(Theme.text)
                             Spacer()
                             Text(Formats.money(c.amount))
                                 .monospacedDigit()
@@ -251,9 +264,9 @@ struct HomeView: View {
         .mtCard(vertical: 10)
     }
 
-    private func pctText(_ pct: Double?) -> String {
+    private func pctText(_ pct: Double?, amount: Double) -> String {
         guard let pct = pct else { return "" }
-        return String(format: "%.0f%%", pct)
+        return Formats.percent(pct, amount: amount)
     }
 }
 
@@ -421,6 +434,8 @@ private struct HomeGoalRow: View {
 /// ② 今日預算
 private struct HomeTodayCard: View {
     let today: HomeTodayBudget
+    /// 快照不是今天時的「MM/DD 資料」
+    let dataTag: String?
     let paused: Bool
     @ScaledMetric(relativeTo: .title) private var rawDial: CGFloat = 136
 
@@ -430,9 +445,7 @@ private struct HomeTodayCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("今日預算")
-                .font(.headline)
-                .foregroundStyle(Theme.text)
+            HomeCardTitle(title: "今日預算", font: .headline, color: Theme.text, tag: dataTag)
             // 依序嘗試：左右排單行 → 左右排兩行 → 上下排
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: 16) {
@@ -451,7 +464,7 @@ private struct HomeTodayCard: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spoken)
+        .accessibilityLabel(dataTag.map { (tag: String) -> String in tag + "，" + spoken } ?? spoken)
         .mtCard(vertical: 10)
     }
 
@@ -467,7 +480,7 @@ private struct HomeTodayCard: View {
         var text: String = "今日預算剩餘 " + Formats.money(today.remaining) + " 元"
         text += "，預算 " + Formats.money(today.budget) + " 元"
         text += "，已用 " + Formats.money(today.used) + " 元"
-        if today.used <= 0 { text += "，今日尚無支出" }
+        if today.used <= 0 && dataTag == nil { text += "，今日尚無支出" }
         if let left = today.weekRemaining, let days = today.weekDaysLeft {
             text += "，本週剩餘 " + Formats.money(left) + " 元，\(days) 天"
         }
@@ -512,7 +525,8 @@ private struct HomeTodayCard: View {
                     pair("已用", today.used, font: .callout)
                 }
             }
-            if today.used <= 0 {
+            // 快照不是今天時，銀行端今天的支出未知，不標「今日尚無支出」
+            if today.used <= 0 && dataTag == nil {
                 Text("今日尚無支出")
                     .font(.footnote)
                     .foregroundStyle(Theme.text2)
@@ -580,6 +594,43 @@ private struct HomeTodayCard: View {
             .foregroundStyle(Theme.text2)
             .lineLimit(1)
             .minimumScaleFactor(0.6)
+    }
+}
+
+/// 卡片標題，資料不是今天時旁邊加小字日期；一行放不下就換到下一行
+private struct HomeCardTitle: View {
+    let title: String
+    let font: Font
+    let color: Color
+    let tag: String?
+
+    var body: some View {
+        if let tag = tag {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    titleText
+                    tagText(tag)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    titleText
+                    tagText(tag)
+                }
+            }
+        } else {
+            titleText
+        }
+    }
+
+    private var titleText: some View {
+        Text(title)
+            .font(font)
+            .foregroundStyle(color)
+    }
+
+    private func tagText(_ tag: String) -> some View {
+        Text(tag)
+            .font(.caption)
+            .foregroundStyle(Theme.text2)
     }
 }
 

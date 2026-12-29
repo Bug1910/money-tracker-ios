@@ -1,12 +1,20 @@
 // 角色：事項頁（v6）。需要他動手或確認的事集中一處：待處理、近期帳單、待確認、訂閱、帳戶更新。
-// 只有「帳單逾期」用紅色；其他一律中性色。待確認只顯示日期＋金額＋類別，不顯示店名（隱私規則）。
+// 逾期與其他狀態一律中性色，靠「逾期 N 天」文字辨識。待確認只顯示日期＋金額＋類別，不顯示店名（隱私規則）。
 import SwiftUI
 
 struct ItemsView: View {
     let snapshot: Snapshot
 
+    /// 同標題同日期已列在「待處理」的帳單，這裡不再列一次
     private var sortedDue: [Snapshot.DueItem] {
-        snapshot.due.sorted { (a: Snapshot.DueItem, b: Snapshot.DueItem) -> Bool in a.date < b.date }
+        let listed: [Snapshot.ActionItem] = actions
+        return snapshot.due
+            .filter { (d: Snapshot.DueItem) -> Bool in
+                !listed.contains { (a: Snapshot.ActionItem) -> Bool in
+                    (a.target == "due" || a.target == "fixed") && a.title == d.title && a.date == d.date
+                }
+            }
+            .sorted { (a: Snapshot.DueItem, b: Snapshot.DueItem) -> Bool in a.date < b.date }
     }
 
     private var actions: [Snapshot.ActionItem] {
@@ -17,12 +25,6 @@ struct ItemsView: View {
         guard !account.asOf.isEmpty, let days = Formats.daysFromToday(account.asOf) else { return "未更新" }
         if days >= 0 { return "已更新" }
         return "\(-days) 天未更新"
-    }
-
-    /// 逾期＝日期在今天之前且還沒繳（疑似已繳的不算）
-    private func isOverdue(_ item: Snapshot.DueItem) -> Bool {
-        guard !item.paidGuess, let d = Formats.daysFromToday(item.date) else { return false }
-        return d < 0
     }
 
     private var hasAnything: Bool {
@@ -67,7 +69,7 @@ struct ItemsView: View {
                     ForEach(snapshot.pending) { (item: Snapshot.PendingItem) in
                         HStack {
                             Text(Formats.shortDate(item.date)).foregroundStyle(Theme.text2)
-                            Text(item.category).foregroundStyle(Theme.text)
+                            Text(Formats.category(item.category)).foregroundStyle(Theme.text)
                             Spacer()
                             Text(Formats.money(item.amount)).monospacedDigit().foregroundStyle(Theme.text)
                         }
@@ -140,10 +142,9 @@ struct ItemsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).foregroundStyle(Theme.text)
                 if !item.date.isEmpty {
-                    let overdue: Bool = (item.kind == "pay") && ((Formats.daysFromToday(item.date) ?? 0) < 0)
                     Text(Formats.shortDate(item.date) + "・" + Formats.relativeDays(item.date))
                         .font(.footnote)
-                        .foregroundStyle(overdue ? Theme.over : Theme.text2)
+                        .foregroundStyle(Theme.text2)
                 }
             }
             Spacer()
@@ -161,11 +162,13 @@ struct ItemsView: View {
                 Text(item.title).foregroundStyle(Theme.text)
                 Text(Formats.shortDate(item.date) + "・" + Formats.relativeDays(item.date))
                     .font(.footnote)
-                    .foregroundStyle(isOverdue(item) ? Theme.over : Theme.text2)
+                    .foregroundStyle(Theme.text2)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
-                Text(Formats.money(item.amount)).monospacedDigit().foregroundStyle(Theme.text)
+                if let amount = item.amount {
+                    Text(Formats.money(amount)).monospacedDigit().foregroundStyle(Theme.text)
+                }
                 if item.paidGuess {
                     Text("疑似已繳").font(.footnote).foregroundStyle(Theme.text2)
                 }

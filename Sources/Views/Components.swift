@@ -1,4 +1,4 @@
-// 角色：各畫面共用的小零件（色票、空狀態、橫條、金額列、待繳列、標籤膠囊）。
+// 角色：各畫面共用的小零件（色票、空狀態、橫條、金額列、標籤膠囊）。
 // 放這裡是為了讓首頁／分類／帳款不要各寫一份同樣的東西。
 // 顏色全部來自 Assets.xcassets 的 Color Set（淺色／深色各一組，DESIGN_v2 第 8 節 WCAG 實算），程式只用名字。
 import SwiftUI
@@ -21,6 +21,10 @@ enum Theme {
     static let stale = Color("mt_stale")
     /// 可點的文字、箭頭、主要按鈕底
     static let accent = Color("mt_accent")
+    /// 近三個月長條圖的三階藍（不透明）：序號越大對比越高，給越新的月份
+    static let bar1 = Color("mt_bar1")
+    static let bar2 = Color("mt_bar2")
+    static let bar3 = Color("mt_bar3")
     /// 主要按鈕上的字（深色模式是深色，白字對 accent 不合格）
     static let onAccent = Color("mt_on_accent")
     /// v6：頁面底色（深色近黑、淺色淡灰）
@@ -67,7 +71,7 @@ struct PressableStyle: ButtonStyle {
     }
 }
 
-/// 長條進場動畫：第一次出現時從 0 長到 ratio；ratio 變了也會順著動
+/// 長條進場動畫：第一次出現時從 0 長到 ratio；ratio 變了也會順著動。有值時至少寬 8，金額很小也看得到
 struct AnimatedBar: View {
     let ratio: Double
     var color: Color = Theme.accent
@@ -76,10 +80,11 @@ struct AnimatedBar: View {
 
     var body: some View {
         GeometryReader { (proxy: GeometryProxy) -> AnyView in
+            let width: CGFloat = shown > 0 ? max(8, proxy.size.width * CGFloat(min(shown, 1))) : 0
             return AnyView(
                 ZStack(alignment: .leading) {
                     Capsule().fill(Theme.line.opacity(0.18))
-                    Capsule().fill(color).frame(width: proxy.size.width * CGFloat(min(max(shown, 0), 1)))
+                    Capsule().fill(color).frame(width: width)
                 }
             )
         }
@@ -196,31 +201,6 @@ struct AmountRow: View {
             Text(Formats.money(amount))
                 .font(emphasize ? .headline.monospacedDigit() : .body.monospacedDigit())
         }
-    }
-}
-
-/// 一筆待繳帳款：標題、到期日（幾天後）、金額；疑似已繳的變淡（帳款頁用）
-struct DueRow: View {
-    let item: Snapshot.DueItem
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                Text("\(Formats.shortDate(item.date))・\(Formats.relativeDays(item.date))")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.text2)
-            }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(Formats.money(item.amount)).monospacedDigit()
-                if item.paidGuess {
-                    Text("疑似已繳").font(.footnote).foregroundStyle(Theme.text2)
-                }
-            }
-        }
-        .frame(minHeight: 44)
-        .opacity(item.paidGuess ? 0.6 : 1.0)
     }
 }
 
