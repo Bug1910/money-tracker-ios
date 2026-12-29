@@ -1,5 +1,6 @@
 // 角色：記帳畫面（v6「只打金額」）。打開就是大數字鍵盤，打金額、按「儲存」就完成，其他都不用管。
 // 日期預設今天、分類交給電腦猜；想補分類／必要／備註／改日期，展開「更多」。
+// 打備註時（系統鍵盤開著）數字鍵盤暫時收起，備註欄捲進可視範圍；結束輸入後恢復。
 // 存下去先進手機本機佇列（資料不會丟），再背景補寫雲端資料夾；寫不進去會在這裡用白話說明。
 // 存完：成功觸覺回饋＋打勾動畫，自動關閉；首頁立刻反映。
 import SwiftUI
@@ -17,9 +18,11 @@ struct AddEntryView: View {
     @State private var note: String = ""
     @State private var date: Date = Date()
     @State private var savedAmount: Int? = nil
+    @FocusState private var noteFocused: Bool
     @ScaledMetric(relativeTo: .largeTitle) private var amountSize: CGFloat = 64
 
     private static let maxDigits = 8
+    private static let noteID = "noteField"
 
     private var amountValue: Int? {
         guard let v = Int(digits), v > 0 else { return nil }
@@ -55,18 +58,26 @@ struct AddEntryView: View {
             Theme.bg.ignoresSafeArea()
             VStack(spacing: 0) {
                 header
-                ScrollView {
-                    VStack(spacing: 16) {
-                        amountDisplay
-                        moreSection
+                ScrollViewReader { (proxy: ScrollViewProxy) in
+                    ScrollView {
+                        VStack(spacing: 16) {
+                            amountDisplay
+                            moreSection
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 8)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: noteFocused) { (_: Bool, focused: Bool) in
+                        if focused { revealNote(proxy) }
+                    }
                 }
-                .scrollDismissesKeyboard(.interactively)
-                keypad
+                if !noteFocused {
+                    keypad.transition(.opacity)
+                }
                 saveButton
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: noteFocused)
             if let amount = savedAmount {
                 successOverlay(amount)
             }
@@ -149,7 +160,10 @@ struct AddEntryView: View {
                     Toggle("必要支出", isOn: $necessary).frame(minHeight: 44)
                     DatePicker("日期", selection: $date, in: ...Date(), displayedComponents: .date).frame(minHeight: 44)
                     TextField("備註（選填）", text: $note)
+                        .focused($noteFocused)
+                        .submitLabel(.done)
                         .frame(minHeight: 44)
+                        .id(AddEntryView.noteID)
                 }
                 .tint(Theme.accent)
                 .padding(.bottom, 8)
@@ -164,10 +178,23 @@ struct AddEntryView: View {
     }
 
     private func toggleMore() {
+        if showMore { noteFocused = false }
         if reduceMotion {
             showMore.toggle()
         } else {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showMore.toggle() }
+        }
+    }
+
+    /// 等系統鍵盤推上來、版面高度定下來之後，再把備註欄捲進可視範圍。
+    private func revealNote(_ proxy: ScrollViewProxy) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            guard noteFocused else { return }
+            if reduceMotion {
+                proxy.scrollTo(AddEntryView.noteID, anchor: .bottom)
+            } else {
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(AddEntryView.noteID, anchor: .bottom) }
+            }
         }
     }
 
@@ -241,6 +268,7 @@ struct AddEntryView: View {
 
     private func save() {
         guard let amount = amountValue else { return }
+        noteFocused = false
         store.record(amount: amount, necessary: necessary, category: category, note: note, date: date)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         if reduceMotion {
