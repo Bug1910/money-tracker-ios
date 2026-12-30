@@ -51,6 +51,10 @@ struct Snapshot: Decodable {
     let nextGoalAllReached: Bool
     /// v8：nil ＝ 舊快照，目前餘額退回 assets.total
     let holdings: Holdings?
+    /// 固定扣款清單；電腦端稽核出錯時整個鍵不存在，畫面當成沒有資料
+    let fixedCharges: [FixedCharge]
+    /// 固定扣款核對日期 "yyyy-MM-dd"；沒有就是空字串
+    let fixedChargesCheckedAt: String
 
     enum CodingKeys: String, CodingKey {
         case generatedAt = "generated_at"
@@ -66,6 +70,8 @@ struct Snapshot: Decodable {
         case matchedEntryIds = "matched_entry_ids"
         case week, holdings
         case nextGoal = "next_goal"
+        case fixedCharges = "fixed_charges"
+        case fixedChargesCheckedAt = "fixed_charges_checked_at"
     }
 
     init(from decoder: Decoder) throws {
@@ -97,6 +103,8 @@ struct Snapshot: Decodable {
         let goalIsNull: Bool? = try? c.decodeNil(forKey: .nextGoal)
         nextGoalAllReached = c.contains(.nextGoal) && (goalIsNull ?? false)
         holdings = c.lenient(Holdings.self, .holdings)
+        fixedCharges = c.lenient([FixedCharge].self, .fixedCharges) ?? []
+        fixedChargesCheckedAt = c.lenient(String.self, .fixedChargesCheckedAt) ?? ""
     }
 
     /// 這筆手動記帳電腦端配對進帳本了嗎（以快照清單為準；entries.json 自己的 matched 欄位也算）
@@ -475,6 +483,62 @@ struct Snapshot: Decodable {
             account = c.lenient(String.self, .account) ?? ""
             auto = c.lenient(Bool.self, .auto) ?? true
             paid = c.lenient(Bool.self, .paid) ?? false
+        }
+    }
+
+    /// 固定扣款一筆；清單順序由電腦端排好（需核對的在前），App 不重排
+    struct FixedCharge: Decodable, Identifiable {
+        /// 列識別只能用 id：title 可能重複
+        let id: String
+        let title: String
+        let category: String
+        /// "月" / "年"
+        let period: String
+        /// 設定金額（估計型＝估計值）
+        let amount: Double?
+        /// 1～31；0＝估計型或未設日子
+        let day: Int
+        let account: String
+        let lastDate: String?
+        let lastAmount: Double?
+        /// 只有估計型有：近三個月平均，不是實扣
+        let averageAmount: Double?
+        let nextDate: String?
+        let paid: Bool
+        /// "一致" / "不同" / "未設定" / "無紀錄"
+        let check: String
+        let diffs: [String]
+        let estimate: Bool
+
+        var isYearly: Bool { period == "年" }
+
+        enum CodingKeys: String, CodingKey {
+            case id, title, category, period, amount, day, account, paid, check, diffs, estimate
+            case lastDate = "last_date"
+            case lastAmount = "last_amount"
+            case averageAmount = "average_amount"
+            case nextDate = "next_date"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            // 缺 id 時給亂數，避免多列共用同一個識別而互相蓋掉
+            id = c.lenient(String.self, .id) ?? UUID().uuidString
+            title = c.lenient(String.self, .title) ?? "—"
+            category = c.lenient(String.self, .category) ?? ""
+            period = c.lenient(String.self, .period) ?? ""
+            amount = c.lenient(Double.self, .amount)
+            day = c.lenient(Int.self, .day) ?? 0
+            account = c.lenient(String.self, .account) ?? ""
+            lastDate = c.lenient(String.self, .lastDate)
+            lastAmount = c.lenient(Double.self, .lastAmount)
+            averageAmount = c.lenient(Double.self, .averageAmount)
+            nextDate = c.lenient(String.self, .nextDate)
+            paid = c.lenient(Bool.self, .paid) ?? false
+            // 缺核對結果不當成異常，免得每列都掛標記
+            check = c.lenient(String.self, .check) ?? "一致"
+            diffs = c.lenient([String].self, .diffs) ?? []
+            estimate = c.lenient(Bool.self, .estimate) ?? false
         }
     }
 

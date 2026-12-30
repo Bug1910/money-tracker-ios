@@ -20,13 +20,13 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $tab) {
             page(title: "首頁", isHome: true) { (snap: Snapshot) -> AnyView in
-                AnyView(HomeView(snapshot: snap, entries: store.visibleEntries, isCovered: showAdd, isBusy: store.busy))
+                AnyView(HomeView(snapshot: snap, entries: store.visibleEntries, isCovered: showAdd, isBusy: store.busy, store: store))
             }
             .tabItem { Label("首頁", systemImage: "house") }
             .tag(AppTab.home)
 
             page(title: "支出") { (snap: Snapshot) -> AnyView in
-                AnyView(SpendView(snapshot: snap, store: store))
+                AnyView(SpendView(snapshot: snap))
             }
             .tabItem { Label("支出", systemImage: "chart.pie") }
             .tag(AppTab.spend)

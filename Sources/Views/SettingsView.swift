@@ -21,15 +21,17 @@ struct SettingsView: View {
 
     private var versionText: String {
         let info: [String: Any] = Bundle.main.infoDictionary ?? [:]
-        let build: String = (info["CFBundleVersion"] as? String) ?? "—"
-        return "v" + build + "（" + SettingsView.releaseDate + "）"
+        let short: String = (info["CFBundleShortVersionString"] as? String) ?? ""
+        // 版本號只取第一段整數，跟標籤 v<N> 一致
+        let major: String = short.split(separator: ".").first.map { (part: Substring) -> String in String(part) } ?? "—"
+        return "v" + major + "（" + SettingsView.releaseDate + "）"
     }
 
     private var pendingFootnote: String {
-        if !store.pending.isEmpty { return "已暫存於本機，可寫入時自動寫入" }
+        if !store.pending.isEmpty { return "已暫存於本機，可寫入時自動同步" }
         if store.folderName == nil { return "尚未選擇資料來源" }
         if store.fileMode && store.entriesFileName == nil { return "尚未選擇記帳檔" }
-        return "記帳皆已寫入"
+        return "記帳皆已同步"
     }
 
     private var dataTimeText: String {
@@ -86,9 +88,9 @@ struct SettingsView: View {
                 .listRowBackground(Theme.card)
 
                 Section {
-                    LabeledContent("等待寫入", value: "\(store.pending.count) 筆")
+                    LabeledContent("待同步", value: "\(store.pending.count) 筆")
                     if !store.pending.isEmpty {
-                        Button("立即寫入") { store.flushPending() }
+                        Button("立即同步") { store.flushPending() }
                             .frame(minHeight: 44)
                     }
                 } header: {

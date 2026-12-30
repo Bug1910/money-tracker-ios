@@ -287,11 +287,11 @@ final class FolderStore: ObservableObject {
         do {
             src = try resolveSource()
         } catch {
-            notice = "尚未選擇資料來源，已暫存於本機。選擇資料來源後自動寫入。"
+            notice = "尚未選擇資料來源，已暫存於本機。選擇資料來源後自動同步。"
             return
         }
         guard let url = src.entriesURL else {
-            notice = "尚未選擇記帳檔，已暫存於本機。選擇記帳檔後自動寫入。"
+            notice = "尚未選擇記帳檔，已暫存於本機。選擇記帳檔後自動同步。"
             return
         }
         flushing = true
@@ -316,7 +316,7 @@ final class FolderStore: ObservableObject {
                     self.entries = list
                     AppLog.write("記帳寫入完成 共 " + String(list.count) + " 筆")
                     if landed.count < batchIDs.count {
-                        self.notice = "部分記帳尚未寫入，已暫存於本機，之後自動寫入。"
+                        self.notice = "部分記帳尚未同步，已暫存於本機，之後自動同步。"
                     } else {
                         self.notice = nil
                     }
@@ -324,7 +324,7 @@ final class FolderStore: ObservableObject {
                     if self.pending.contains(where: { (e: Entry) -> Bool in !batchIDs.contains(e.id) }) { self.flushPending() }
                 case .failure(let error):
                     AppLog.writeError("記帳寫入", error)
-                    self.notice = "記帳檔暫時無法寫入，已暫存於本機，之後自動寫入。"
+                    self.notice = "記帳檔暫時無法寫入，已暫存於本機，之後自動同步。"
                 }
             }
         }

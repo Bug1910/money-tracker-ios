@@ -1,5 +1,5 @@
 // 角色：首頁（v10「今日額度儀表」款）。最上面是標題列（資料不是今天時右側標資料日期），下面由上到下：
-// ① 今日預算（半圓儀表＋發薪日前可動用）  ② 本週生活費（超過額度時收掉）  ③ 儲蓄目標＋目前餘額  ④ 支出分布
+// ① 今日預算（半圓儀表＋今日記帳＋發薪日前可動用）  ② 本週生活費（超過額度時收掉）  ③ 儲蓄目標＋目前餘額  ④ 支出分布
 // 金額全部來自電腦端快照；App 只把「手機上剛記、電腦尚未配對」的記帳加減進去（見 BudgetCalc.swift 的 HomeFigures）。
 // 距發薪日的天數照手機當天日期算；快照缺哪一塊就不畫哪一塊。超過額度用中性色呈現。
 import SwiftUI
@@ -12,6 +12,11 @@ struct HomeView: View {
     let isCovered: Bool
     /// 是否正在重新讀取（首頁不用導覽列，小轉圈畫在標題列）
     let isBusy: Bool
+    /// 記帳紀錄面板要刪除與復原，需要直接操作資料
+    @ObservedObject var store: FolderStore
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var showRecent: Bool = false
 
     /// 記帳畫面開啟前的記帳清單：收起後才換成新的，數字與儀表的過渡才看得到
     @State private var heldEntries: [Entry]? = nil
@@ -38,6 +43,12 @@ struct HomeView: View {
         .onChange(of: isCovered) { (_: Bool, covered: Bool) in
             heldEntries = covered ? entries : nil
         }
+        .sheet(isPresented: $showRecent) {
+            RecentEntriesSheet(snapshot: snapshot, store: store)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(Theme.bg)
+        }
     }
 
     private func scroll(figures: HomeFigures) -> some View {
@@ -45,6 +56,9 @@ struct HomeView: View {
         let showMain: Bool = figures.today != nil || figures.isReconcileFailed || snapshot.liquid != nil
         var showSavings: Bool = figures.balance != nil
         if case .hidden = figures.goal {} else { showSavings = true }
+        let recentRow = HomeRecentRow(todayEntries: RecentEntries.ofToday(shownEntries), action: { showRecent = true })
+        // 大字級時卡片變高，底部多留空間，最後幾張卡才能完整捲到記帳鈕上方
+        let bottomSpace: CGFloat = dynamicTypeSize >= DynamicTypeSize.xxLarge ? 96 : 16
         return ScrollView {
             VStack(spacing: 10) {
                 if let issue = notice {
@@ -63,9 +77,15 @@ struct HomeView: View {
                         available: figures.isReconcileFailed ? nil : liquidFigures?.available,
                         days: snapshot.liquid?.daysToPaydayFromToday,
                         nextPayday: snapshot.liquid?.nextPayday,
-                        weekStart: snapshot.week?.start
+                        weekStart: snapshot.week?.start,
+                        recentRow: recentRow
                     )
                     .modifier(RiseIn(delay: 0))
+                } else {
+                    // 沒有儀表卡時，剛記的帳仍要看得到
+                    recentRow
+                        .mtCard(vertical: 14)
+                        .modifier(RiseIn(delay: 0))
                 }
                 // 本週數字跟今日預算同一組；缺今日預算的舊快照，本週卡一起不顯示
                 if let today = figures.today, !today.isUsedUp, let allowance = today.weekAllowance, let spent = today.weekSpent {
@@ -81,7 +101,7 @@ struct HomeView: View {
             .padding(.horizontal, 16)
             // 與標題列下緣的漸層同高：沒捲動時第一張卡不被蓋到
             .padding(.top, 12)
-            .padding(.bottom, 16)
+            .padding(.bottom, bottomSpace)
         }
     }
 
@@ -326,6 +346,7 @@ private struct HomeBudgetCard: View {
     let nextPayday: String?
     /// 快照的本週週一 "yyyy-MM-dd"
     let weekStart: String?
+    let recentRow: HomeRecentRow
     @ScaledMetric(relativeTo: .title2) private var amountSize: CGFloat = 24
     @ScaledMetric(relativeTo: .title3) private var quietAmountSize: CGFloat = 18
 
@@ -339,47 +360,86 @@ private struct HomeBudgetCard: View {
     }
 
     var body: some View {
+        // 記帳列是按鈕，上下兩塊分開做旁白，整張卡合成一個元素會讓它點不到
         VStack(spacing: 0) {
             if showGauge {
-                HomeSplitRow(
-                    alignment: .firstTextBaseline,
-                    leading: Text("今日預算").font(.headline).foregroundStyle(Theme.text),
-                    trailing: deadline
-                )
-                gauge
-                    .padding(.top, 4)
-                Text(status)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.text)
-                    .monospacedDigit()
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 8)
-                if let reset = resetDay {
-                    Text("\(reset.month)/\(reset.day) 重新計算")
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(Theme.text2)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 2)
-                }
+                gaugeBlock
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(spokenBudget)
             }
+            recentRow
+                .padding(.top, showGauge ? 10 : 0)
             // 快照沒有 liquid 欄位（舊快照）就不畫發薪日那一列
             if hasLiquid {
-                if showGauge {
-                    HomeDivider()
-                        .padding(.top, 12)
-                        .padding(.bottom, 11)
-                }
+                HomeDivider()
+                    .padding(.top, 12)
+                    .padding(.bottom, 11)
                 paydayRow
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(spokenPayday)
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spoken)
         .mtCard(vertical: 14)
+    }
+
+    private var gaugeBlock: some View {
+        VStack(spacing: 0) {
+            HomeSplitRow(
+                alignment: .firstTextBaseline,
+                leading: Text("今日預算").font(.headline).foregroundStyle(Theme.text),
+                trailing: deadline
+            )
+            gauge
+                .padding(.top, 4)
+            statusLine
+                .padding(.top, 8)
+            if let reset = resetDay {
+                Text("\(reset.month)/\(reset.day) 起新一週預算")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(Theme.text2)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 2)
+            }
+        }
+    }
+
+    /// 儀表下方副標：一行放不下時，在語意斷點拆成兩段
+    private var statusLine: some View {
+        let parts: [String] = statusParts
+        return ViewThatFits(in: .horizontal) {
+            statusText(status)
+            VStack(spacing: 0) {
+                ForEach(parts, id: \.self) { (part: String) in
+                    statusText(part)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func statusText(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Theme.text)
+            .monospacedDigit()
+            .multilineTextAlignment(.center)
+    }
+
+    private var statusParts: [String] {
+        let text: String = status
+        if isReconcileFailed { return ["對帳未通過", "暫不顯示金額"] }
+        // 「依 MM/DD 資料」拆開讀不通，整句交給系統換行
+        if text.hasSuffix("資料") { return [text] }
+        guard let split = text.lastIndex(of: " ") else { return [text] }
+        let head: String = String(text[..<split])
+        let tail: String = String(text[text.index(after: split)...])
+        return [head, tail]
     }
 
     @ViewBuilder
     private var deadline: some View {
-        if isSnapshotToday && today != nil {
+        // 超出時今天沒有額度可用，截止時間沒有意義
+        if isSnapshotToday && today != nil && !isUsedUp {
             Text("24:00 截止")
                 .font(.footnote)
                 .foregroundStyle(Theme.text2)
@@ -481,23 +541,28 @@ private struct HomeBudgetCard: View {
         )
     }
 
-    private var spoken: String {
+    private var spokenBudget: String {
         var parts: [String] = []
         if let today = today {
             parts.append("今日預算可用 " + Formats.money(today.remaining) + " 元")
             let hasAmount: Bool = today.isUsedUp ? today.weekOver != nil : (isSnapshotToday && today.used > 0)
             parts.append(hasAmount ? status + " 元" : status)
-            if let reset = resetDay { parts.append("\(reset.month) 月 \(reset.day) 日重新計算") }
-            if isSnapshotToday { parts.append("24:00 截止") }
+            if let reset = resetDay { parts.append("\(reset.month) 月 \(reset.day) 日起新一週預算") }
+            if isSnapshotToday && !today.isUsedUp { parts.append("24:00 截止") }
         } else if isReconcileFailed {
             parts.append("今日預算，" + status)
         }
+        return parts.joined(separator: "，")
+    }
+
+    private var spokenPayday: String {
+        var parts: [String] = []
         if let value = available {
-            if hasLiquid { parts.append(paydayTitle + " " + Formats.money(abs(value)) + " 元") }
-        } else if hasLiquid {
+            parts.append(paydayTitle + " " + Formats.money(abs(value)) + " 元")
+        } else {
             parts.append(paydayTitle + "尚無資料")
         }
-        if hasLiquid, let n = days { parts.append("距發薪日 \(n) 天") }
+        if let n = days { parts.append("距發薪日 \(n) 天") }
         return parts.joined(separator: "，")
     }
 }

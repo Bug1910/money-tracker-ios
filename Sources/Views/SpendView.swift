@@ -1,14 +1,11 @@
 // 角色：支出頁（v6）。舊的「分類」「分析」兩頁合在這裡。
-// 上面一個切換：「本月」看各分類由大到小的長條（可選月份）；「近三個月」看各分類並排（快照有 recent3 就用，沒有就看三個月合計）。
-// 最下面是「最近記帳」：手機上記的最近幾筆，左滑可刪除（刪完下方會出現「復原」）。
+// 上面一個切換：「本月」看各分類由大到小的長條（可選月份）；「近三個月」看各分類並排（快照有 recent3 就用，沒有就看三個月合計）；「固定扣款」整頁是固定扣款清單（FixedChargesView）。
 import SwiftUI
 import Charts
 
 struct SpendView: View {
     let snapshot: Snapshot
-    @ObservedObject var store: FolderStore
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var mode: Int = 0
     @State private var selectedMonth: String = ""
 
@@ -30,31 +27,41 @@ struct SpendView: View {
             .sorted { (a: Snapshot.CategoryAmount, b: Snapshot.CategoryAmount) -> Bool in a.amount > b.amount }
     }
 
-    private var recentEntries: [Entry] {
-        let sorted: [Entry] = store.visibleEntries.sorted { (a: Entry, b: Entry) -> Bool in a.createdAt > b.createdAt }
-        return Array(sorted.prefix(6))
+    var body: some View {
+        ScrollViewReader { (proxy: ScrollViewProxy) in
+            list(proxy: proxy)
+        }
     }
 
-    var body: some View {
-        List {
+    private func list(proxy: ScrollViewProxy) -> some View {
+        // 固定扣款清單較長，上方留白收緊；另外兩個模式維持原樣
+        let compact: Bool = mode == 2
+        let pickerPad: CGFloat = compact ? 0 : 8
+        let topMargin: CGFloat? = compact ? CGFloat(0) : nil
+        let spacing: ListSectionSpacing = compact ? ListSectionSpacing.compact : ListSectionSpacing.default
+
+        return List {
             Section {
                 Picker("範圍", selection: $mode) {
                     Text("本月").tag(0)
                     Text("近三個月").tag(1)
+                    Text("固定扣款").tag(2)
                 }
                 .pickerStyle(.segmented)
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                .listRowInsets(EdgeInsets(top: pickerPad, leading: 0, bottom: pickerPad, trailing: 0))
             }
 
             if mode == 0 {
                 monthSections
-            } else {
+            } else if mode == 1 {
                 threeMonthSections
+            } else {
+                FixedChargesView(snapshot: snapshot, proxy: proxy)
             }
-
-            recentSection
         }
+        .listSectionSpacing(spacing)
+        .contentMargins(.top, topMargin, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(Theme.bg.ignoresSafeArea())
         .onAppear {
@@ -243,57 +250,5 @@ struct SpendView: View {
     private func threeMonthColors(count: Int) -> [Color] {
         let all: [Color] = [Theme.bar1, Theme.bar2, Theme.bar3]
         return Array(all.suffix(max(count, 1)))
-    }
-
-    // MARK: - 最近記帳
-
-    @ViewBuilder
-    private var recentSection: some View {
-        if !recentEntries.isEmpty {
-            Section {
-                ForEach(recentEntries) { (entry: Entry) in
-                    entryRow(entry)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            if canDelete(entry) {
-                                Button(role: .destructive) {
-                                    withAnimation(reduceMotion ? nil : .default) { store.remove(entry) }
-                                } label: {
-                                    Label("刪除", systemImage: "trash")
-                                }
-                            }
-                        }
-                }
-            } header: {
-                Text("最近記帳")
-            } footer: {
-                Text("左滑可刪除；已入帳項目無法於此刪除")
-            }
-            .listRowBackground(Theme.card)
-        }
-    }
-
-    private func canDelete(_ entry: Entry) -> Bool {
-        return !snapshot.isMatched(entry)
-    }
-
-    private func statusText(_ entry: Entry) -> String {
-        if snapshot.isMatched(entry) { return "已入帳" }
-        if store.isPending(entry) { return "待寫入" }
-        return "待入帳"
-    }
-
-    private func entryRow(_ entry: Entry) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(Formats.category(entry.category)).foregroundStyle(Theme.text)
-                Text(Formats.shortDate(entry.date) + "　" + statusText(entry))
-                    .font(.footnote)
-                    .foregroundStyle(Theme.text2)
-            }
-            Spacer()
-            Text(Formats.money(entry.amount)).monospacedDigit().foregroundStyle(Theme.text)
-        }
-        .frame(minHeight: 44)
-        .accessibilityElement(children: .combine)
     }
 }
