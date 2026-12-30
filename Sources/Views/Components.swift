@@ -236,10 +236,6 @@ struct StatusCapsule: View {
 /// 數值改變時的共同曲線（0.6 秒）
 enum Motion {
     static let valueChange: Animation = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.6)
-
-    static func ringEntrance(delay: Double) -> Animation {
-        return Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.9).delay(delay)
-    }
 }
 
 /// 金額文字：第一次出現就是最終值；只有值改變時才由舊值過渡到新值。nil 顯示「—」
@@ -276,61 +272,5 @@ struct RiseIn: ViewModifier {
                 let fade: Animation = Animation.linear(duration: 0.2)
                 withAnimation(reduceMotion ? fade : rise) { shown = true }
             }
-    }
-}
-
-/// 半圓弧（左端起、經上方到右端）；以 272×152 的設計稿換算
-private struct HalfArc: Shape {
-    func path(in rect: CGRect) -> Path {
-        let inset: CGFloat = rect.width * 10.0 / 272.0
-        var path = Path()
-        path.addArc(
-            center: CGPoint(x: rect.midX, y: rect.maxY - inset),
-            radius: rect.width / 2 - inset,
-            startAngle: Angle.degrees(180),
-            endAngle: Angle.degrees(360),
-            clockwise: false
-        )
-        return path
-    }
-}
-
-/// 今日預算的半圓儀表：灰色底軌＋藍色弧（fraction 0～1）。寬度跟著可用空間走，最寬 272
-struct BudgetGauge: View {
-    let fraction: Double
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var drawn: Double = 0
-
-    private var target: Double {
-        return min(max(fraction, 0), 1)
-    }
-
-    var body: some View {
-        let style = StrokeStyle(lineWidth: 16, lineCap: .round)
-        return ZStack {
-            HalfArc().stroke(Theme.line.opacity(0.28), style: style)
-            HalfArc()
-                .trim(from: 0, to: CGFloat(drawn))
-                .stroke(Theme.accent, style: style)
-                .opacity(drawn > 0 ? 1 : 0)
-        }
-        .aspectRatio(272.0 / 152.0, contentMode: .fit)
-        .frame(maxWidth: 272)
-        .accessibilityHidden(true)
-        .onAppear {
-            if reduceMotion {
-                drawn = target
-            } else {
-                withAnimation(Motion.ringEntrance(delay: 0.25)) { drawn = target }
-            }
-        }
-        .onChange(of: fraction) { (_: Double, newValue: Double) in
-            let next: Double = min(max(newValue, 0), 1)
-            if reduceMotion {
-                drawn = next
-            } else {
-                withAnimation(Motion.valueChange) { drawn = next }
-            }
-        }
     }
 }

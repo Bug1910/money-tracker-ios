@@ -151,6 +151,8 @@ struct HomeTodayBudget {
     let used: Double
     /// 剩餘＝max(0, budget − used)
     let remaining: Double
+    /// 超出或用完時小字要顯示的今日預算剩餘（算法見 usedUpRemaining）；其他狀態與舊快照用不到，是 0
+    let usedUpRemaining: Double
     /// 已用完：week.level 是 "over"、budget ≤ 0，或本週已用（含今天未配對記帳）超過本週預算
     let isUsedUp: Bool
     /// 已用比例 0～1（首頁儀表畫的是 1 − 這個值）：budget > 0 時為 used ÷ budget（夾在 0～1），否則 1
@@ -206,7 +208,7 @@ struct HomeFigures {
             isSnapshotToday: isSnapshotToday,
             balance: balance,
             goal: goal,
-            today: todayBudget(week: snapshot.week, isSnapshotToday: isSnapshotToday, unsyncedToday: unsynced.today, today: today)
+            today: todayBudget(week: snapshot.week, liquid: snapshot.liquid, isSnapshotToday: isSnapshotToday, unsyncedToday: unsynced.today, unsyncedEarlier: unsynced.all - unsynced.today, today: today)
         )
     }
 
@@ -225,7 +227,34 @@ struct HomeFigures {
         return offset >= 0 && offset < 7
     }
 
-    private static func todayBudget(week: Snapshot.Week?, isSnapshotToday: Bool, unsyncedToday: Double, today: Date) -> HomeTodayBudget? {
+    /// 本週計畫額度花完後的今日預算剩餘。花完不代表今天完全不用花錢，所以改由發薪前可動用平均分給剩下的天數
+    private static func usedUpRemaining(week: Snapshot.Week, liquid: Snapshot.Liquid?, unsyncedToday: Double, unsyncedEarlier: Double, todayKey: String) -> Double {
+        // 電腦端標明已照發薪日前可動用算好：直接用它的今日預算，App 只扣今天已花與手機尚未入帳的記帳，兩邊數字才會一致
+        if week.todayBudgetBasis == "payday", let payday = week.todayBudget {
+            let paydaySpent: Double = week.todaySpent ?? 0
+            return max(0, payday - paydaySpent - unsyncedToday)
+        }
+        // 以下是舊快照（沒有 basis）或今天中途才用完本週計畫的退路
+        // 快照的今日預算扣完今天花費仍有剩才沿用；扣完是 0 可能只是電腦端仍按週額度計算，要改由可動用自算
+        if let given = week.todayBudget, given > 0 {
+            let givenSpent: Double = week.todaySpent ?? 0
+            let givenLeft: Double = given - givenSpent - unsyncedToday
+            if givenLeft > 0 { return givenLeft }
+        }
+        guard let liquid = liquid, let available = liquid.available else { return 0 }
+        guard let days = liquid.daysToPayday, days >= 1 else { return 0 }
+        // today_spent 屬於別天時不能算進今天
+        let isSpentToday: Bool = liquid.todayDate == todayKey
+        let spent: Double = isSpentToday ? (liquid.todaySpent ?? 0) : 0
+        // available 已扣掉今天帳本上的支出，加回去才是今天開始時的金額
+        // 今天以前、電腦尚未配對的記帳也要扣，才會跟畫面上的「發薪前還可使用」對得起來
+        let startPool: Double = available + spent - unsyncedEarlier
+        let start: Double = (startPool / Double(days)).rounded(.down)
+        if start <= 0 { return 0 }
+        return max(0, start - spent - unsyncedToday)
+    }
+
+    private static func todayBudget(week: Snapshot.Week?, liquid: Snapshot.Liquid?, isSnapshotToday: Bool, unsyncedToday: Double, unsyncedEarlier: Double, today: Date) -> HomeTodayBudget? {
         guard let week = week else { return nil }
         // 舊快照只在同一週內沿用；跨週後那週的預算已不適用
         if !isSnapshotToday && !isInWeek(start: week.start, today: today) { return nil }
@@ -245,6 +274,11 @@ struct HomeFigures {
         let isUsedUp: Bool = week.level == "over" || budget <= 0 || weekOver != nil
         // 本週已用完時剩餘一律是 0（舊快照的 per_day 可能仍大於 0）
         let remaining: Double = isUsedUp ? 0 : max(0, budget - used)
+        var overRemaining: Double = 0
+        if isUsedUp && isSnapshotToday {
+            let todayKey: String = Formats.dayString(today)
+            overRemaining = usedUpRemaining(week: week, liquid: liquid, unsyncedToday: unsyncedToday, unsyncedEarlier: unsyncedEarlier, todayKey: todayKey)
+        }
         var ringRatio: Double = 1
         if budget > 0 {
             ringRatio = min(1, max(0, used / budget))
@@ -261,6 +295,7 @@ struct HomeFigures {
             budget: budget,
             used: used,
             remaining: remaining,
+            usedUpRemaining: overRemaining,
             isUsedUp: isUsedUp,
             ringRatio: ringRatio,
             weekLeft: weekLeft,

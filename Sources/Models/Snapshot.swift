@@ -162,6 +162,10 @@ struct Snapshot: Decodable {
         let todayBudget: Double?
         /// 快照當天帳本裡的生活支出
         let todaySpent: Double?
+        /// today_budget 是怎麼算的："week"＝照本週計畫；"payday"＝本週計畫用完，改照發薪日前可動用 ÷ 剩下天數。舊快照沒有這個欄位
+        let todayBudgetBasis: String?
+        /// 本週計畫超出多少（沒超出是 0）；舊快照沒有
+        let overBy: Double?
 
         enum CodingKeys: String, CodingKey {
             case start, allowance, spent, left, level
@@ -169,6 +173,8 @@ struct Snapshot: Decodable {
             case perDay = "per_day"
             case todayBudget = "today_budget"
             case todaySpent = "today_spent"
+            case todayBudgetBasis = "today_budget_basis"
+            case overBy = "over_by"
         }
 
         init(from decoder: Decoder) throws {
@@ -182,6 +188,8 @@ struct Snapshot: Decodable {
             level = c.lenient(String.self, .level)
             todayBudget = c.lenient(Double.self, .todayBudget)
             todaySpent = c.lenient(Double.self, .todaySpent)
+            todayBudgetBasis = c.lenient(String.self, .todayBudgetBasis)
+            overBy = c.lenient(Double.self, .overBy)
         }
     }
 
