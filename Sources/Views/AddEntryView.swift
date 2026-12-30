@@ -117,6 +117,9 @@ struct AddEntryView: View {
                 noteSummary
             } else {
                 optionButtons(compact: compact)
+                if !compact {
+                    necessaryNote
+                }
             }
         }
         .allowsHitTesting(savedAmount == nil)
@@ -234,6 +237,22 @@ struct AddEntryView: View {
         .buttonStyle(PressableStyle())
         .accessibilityLabel("必要支出")
         .accessibilityValue(necessary ? "開啟" : "關閉")
+        .accessibilityHint(AddEntryView.necessaryHelp)
+    }
+
+    private static let necessaryHelp: String = "僅作標記，金額仍計入預算"
+
+    /// 「必要支出」開啟時的一行說明。位置一直留著、只切換顯示，按鈕與數字鍵才不會跳動；矮螢幕放不下，不顯示
+    private var necessaryNote: some View {
+        Text("必要支出" + AddEntryView.necessaryHelp)
+            .font(.footnote)
+            .foregroundStyle(Theme.text2)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 16)
+            .opacity(necessary ? 1 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: necessary)
+            .accessibilityHidden(true)
     }
 
     /// 按鈕內容：窄版圖示在上；矮版圖示在左；一般版有小標，橫排放不下就改上下排

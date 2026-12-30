@@ -520,6 +520,23 @@ struct Snapshot: Decodable {
 
         var isYearly: Bool { period == "年" }
 
+        /// 與扣款紀錄不符時列上顯示的字；相符是 nil。估計項目本來就會跟實扣不同，不標
+        var mismatchLabel: String? {
+            if estimate { return nil }
+            switch check {
+            case "不同":
+                let amountDiff: Bool = diffs.contains { (line: String) -> Bool in line.hasPrefix("金額") }
+                let dateDiff: Bool = diffs.contains { (line: String) -> Bool in line.hasPrefix("日期") }
+                if amountDiff && dateDiff { return "金額、日期不符" }
+                if amountDiff { return "金額不符" }
+                if dateDiff { return "日期不符" }
+                return "與紀錄不符"
+            case "未設定": return "未設定扣款"
+            case "無紀錄": return "尚無扣款紀錄"
+            default: return nil
+            }
+        }
+
         enum CodingKeys: String, CodingKey {
             case id, title, category, period, amount, day, account, paid, check, diffs, estimate
             case lastDate = "last_date"

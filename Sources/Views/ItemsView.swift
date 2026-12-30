@@ -1,9 +1,12 @@
-// 角色：事項頁（v6）。需要他動手或確認的事集中一處：待處理、近期帳單、待確認、訂閱、帳戶更新。
+// 角色：事項頁。需要他動手或確認的事集中一處：待處理、近期帳單、固定扣款（入口，有不符會寫項數）、待確認、帳戶更新。
+// 訂閱已併在固定扣款清單裡，只有沒有清單的舊快照才另外列「訂閱」。
 // 逾期與其他狀態一律中性色，靠「逾期 N 天」文字辨識。待確認只顯示日期＋金額＋類別，不顯示店名（隱私規則）。
 import SwiftUI
 
 struct ItemsView: View {
     let snapshot: Snapshot
+    /// 切到支出頁並停在固定扣款清單
+    let openFixedCharges: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     /// 待處理左側標籤的最小寬度（放得下 4 個字），讓標題左緣對齊
     @ScaledMetric(relativeTo: .footnote) private var labelWidth: CGFloat = 70
@@ -35,7 +38,7 @@ struct ItemsView: View {
     }
 
     private var hasAnything: Bool {
-        return !actions.isEmpty || !snapshot.due.isEmpty || !snapshot.pending.isEmpty || !snapshot.subscriptions.isEmpty
+        return !actions.isEmpty || !snapshot.due.isEmpty || !snapshot.pending.isEmpty || !snapshot.subscriptions.isEmpty || !snapshot.fixedCharges.isEmpty
     }
 
     var body: some View {
@@ -71,6 +74,13 @@ struct ItemsView: View {
                 .listRowBackground(Theme.card)
             }
 
+            if !snapshot.fixedCharges.isEmpty {
+                Section("固定扣款") {
+                    fixedChargesRow
+                }
+                .listRowBackground(Theme.card)
+            }
+
             if !snapshot.pending.isEmpty {
                 Section {
                     ForEach(snapshot.pending) { (item: Snapshot.PendingItem) in
@@ -91,7 +101,8 @@ struct ItemsView: View {
                 .listRowBackground(Theme.card)
             }
 
-            if !snapshot.subscriptions.isEmpty {
+            // 有固定扣款清單時訂閱已列在裡面，這裡不再列一次；舊快照沒有清單才顯示
+            if snapshot.fixedCharges.isEmpty && !snapshot.subscriptions.isEmpty {
                 Section("訂閱") {
                     ForEach(snapshot.subscriptions) { (sub: Snapshot.Subscription) in
                         VStack(alignment: .leading, spacing: 2) {
@@ -137,6 +148,40 @@ struct ItemsView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Theme.bg.ignoresSafeArea())
+    }
+
+    /// 固定扣款入口：有不符就寫項數，整列點了到支出頁的固定扣款清單。中性色，不用警示色
+    private var fixedChargesRow: some View {
+        var mismatch: Int = 0
+        for charge in snapshot.fixedCharges where charge.mismatchLabel != nil {
+            mismatch += 1
+        }
+        let title: String = mismatch > 0 ? "\(mismatch) 項與扣款紀錄不符" : "目前無不符項目"
+        let detail: String = "共 \(snapshot.fixedCharges.count) 項（含訂閱）"
+        return Button(action: openFixedCharges) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .foregroundStyle(Theme.text)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(detail)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.text2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityHint("開啟支出頁的固定扣款清單")
     }
 
     /// 輔助字級時改上下排：標籤、標題、金額左右擠在一起會一字一行

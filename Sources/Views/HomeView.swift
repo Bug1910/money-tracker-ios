@@ -385,11 +385,14 @@ private struct HomeBalanceCard: View {
         let hint: HomeHint = showsToday ? todayHint : paydayHint
         return Button(action: { showsToday.toggle() }) {
             HStack(spacing: 10) {
-                // 疊在同一格，淡入淡出時兩份內容才不會把卡片撐高
+                // 兩種內容都排進同一格、只顯示其中一種：格子高度取較高的那種，切換時卡片不會變高變矮
                 ZStack(alignment: .leading) {
-                    hintContent(hint)
-                        .id(showsToday)
-                        .transition(.opacity)
+                    hintContent(paydayHint)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .opacity(showsToday ? 0 : 1)
+                    hintContent(todayHint)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .opacity(showsToday ? 1 : 0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "arrow.left.arrow.right")

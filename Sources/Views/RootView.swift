@@ -14,6 +14,10 @@ struct RootView: View {
     @StateObject private var store = FolderStore()
     @State private var showAdd = false
     @State private var tab: AppTab = .home
+    /// 支出頁上方切換停在哪一個（2＝固定扣款）
+    @State private var spendMode: Int = 0
+    /// 事項頁帶去支出頁的次數；支出頁看到它變了就捲回最上面
+    @State private var spendJump: Int = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -26,13 +30,17 @@ struct RootView: View {
             .tag(AppTab.home)
 
             page(title: "支出") { (snap: Snapshot) -> AnyView in
-                AnyView(SpendView(snapshot: snap))
+                AnyView(SpendView(snapshot: snap, mode: $spendMode, jump: spendJump))
             }
             .tabItem { Label("支出", systemImage: "chart.pie") }
             .tag(AppTab.spend)
 
             page(title: "事項") { (snap: Snapshot) -> AnyView in
-                AnyView(ItemsView(snapshot: snap))
+                AnyView(ItemsView(snapshot: snap, openFixedCharges: {
+                    spendMode = 2
+                    spendJump += 1
+                    tab = .spend
+                }))
             }
             .tabItem { Label("事項", systemImage: "checklist") }
             .tag(AppTab.items)

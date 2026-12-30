@@ -390,20 +390,8 @@ struct FixedChargesView: View {
         return short
     }
 
-    /// 估計項目本來就會跟實扣不同，不標
+    /// 判斷寫在資料模型裡，事項頁的不符項數才會跟這裡同一個算法
     private func mismatchText(_ charge: Snapshot.FixedCharge) -> String? {
-        if charge.estimate { return nil }
-        switch charge.check {
-        case "不同":
-            let amount: Bool = charge.diffs.contains { (line: String) -> Bool in line.hasPrefix("金額") }
-            let date: Bool = charge.diffs.contains { (line: String) -> Bool in line.hasPrefix("日期") }
-            if amount && date { return "金額、日期不符" }
-            if amount { return "金額不符" }
-            if date { return "日期不符" }
-            return "與紀錄不符"
-        case "未設定": return "未設定扣款"
-        case "無紀錄": return "尚無扣款紀錄"
-        default: return nil
-        }
+        return charge.mismatchLabel
     }
 }

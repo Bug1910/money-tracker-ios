@@ -6,7 +6,10 @@ import Charts
 struct SpendView: View {
     let snapshot: Snapshot
 
-    @State private var mode: Int = 0
+    /// 0 本月／1 近三個月／2 固定扣款。由外層保管，事項頁才能直接帶到固定扣款
+    @Binding var mode: Int
+    /// 事項頁每帶過來一次就加一；變了就捲回最上面（只看 mode 不夠：原本就停在固定扣款時不會變）
+    let jump: Int
     @State private var selectedMonth: String = ""
 
     private var monthKeys: [String] {
@@ -50,6 +53,7 @@ struct SpendView: View {
                 .pickerStyle(.segmented)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: pickerPad, leading: 0, bottom: pickerPad, trailing: 0))
+                .id(SpendView.topID)
             }
 
             if mode == 0 {
@@ -67,7 +71,12 @@ struct SpendView: View {
         .onAppear {
             if selectedMonth.isEmpty { selectedMonth = snapshot.thisMonth?.month ?? "" }
         }
+        .onChange(of: jump) { (_: Int, _: Int) in
+            proxy.scrollTo(SpendView.topID, anchor: .top)
+        }
     }
+
+    private static let topID: String = "spendTop"
 
     // MARK: - 本月
 
