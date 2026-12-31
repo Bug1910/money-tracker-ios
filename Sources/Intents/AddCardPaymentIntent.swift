@@ -24,13 +24,9 @@ struct AddCardPaymentIntent: AppIntent {
     var place: String?
 
     static var parameterSummary: some ParameterSummary {
-        // 四個欄位各自一列：寫成一整句時，欄位名稱會重複出現、色塊還會被斷行切開
-        Summary("新增刷卡紀錄") {
-            \.$amountText
-            \.$merchant
-            \.$card
-            \.$place
-        }
+        // 四個欄位直接排在動作那一行（空格子會顯示欄位名稱）。
+        // 不放進展開區：iOS 27 實機的捷徑 App 展開後不顯示這四列，欄位填不了。
+        Summary("新增刷卡紀錄 \(\.$amountText) \(\.$merchant) \(\.$card) \(\.$place)")
     }
 
     @MainActor
