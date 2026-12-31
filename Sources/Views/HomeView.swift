@@ -1,5 +1,5 @@
 // 角色：首頁（v14「深海極光」）。由上到下：
-// ① 極光主區（分段切換「存款合計｜扣卡後餘額」＋大字＋算式）  ② 今日預算／發薪前可使用（點右格互換）
+// ① 極光主區（分段切換「存款合計｜扣卡後餘額」＋大字＋算式）  ② 今日已花／發薪前可使用（點右格互換）
 // ③ 今日記帳列  ④ 儲蓄里程碑  ⑤ 支出分析（單日／單週／單月，HomeSpendSection.swift）
 // ⑥ 資產走勢（HomeTrendSection.swift）
 // 金額全部來自電腦端快照；App 只把「手機上剛記、電腦尚未配對」的記帳加減進去（見 BudgetCalc.swift）。
@@ -15,6 +15,8 @@ struct HomeView: View {
     let isBusy: Bool
     /// 記帳紀錄面板要刪除與復原，需要直接操作資料
     @ObservedObject var store: FolderStore
+    /// 切到支出頁並停在固定扣款清單
+    let openFixedCharges: () -> Void
 
     @State private var showRecent: Bool = false
     /// 捲動後才墊狀態列底色：靜止時極光要透到狀態列後面
@@ -88,7 +90,7 @@ struct HomeView: View {
                 if !figures.isReconcileFailed {
                     HomePairRow(
                         updatedNote: updatedNote,
-                        today: figures.today,
+                        spentToday: figures.spentToday,
                         isSnapshotToday: figures.isSnapshotToday,
                         dataDate: dataDate,
                         available: liquidFigures?.available,
@@ -116,7 +118,8 @@ struct HomeView: View {
                     monthLabel: spendMonthLabel,
                     hidesAmounts: figures.isReconcileFailed,
                     phoneNote: UnsyncedEntries.excludedNote(snapshot: snapshot, entries: shownEntries, month: spendMonthKey),
-                    updatedNote: updatedNote
+                    updatedNote: updatedNote,
+                    openFixedCharges: openFixedCharges
                 )
                 .padding(.horizontal, side)
                 .padding(.vertical, 14)
@@ -479,7 +482,7 @@ private struct HomeHero: View {
     }
 }
 
-// MARK: - ② 今日預算／發薪前可使用
+// MARK: - ② 今日已花／發薪前可使用
 
 /// 雙數字列其中一格的內容
 private struct HomeSlot {
@@ -487,11 +490,9 @@ private struct HomeSlot {
     let key: String
     let label: String
     let amount: Double?
-    /// 有值時取代數字（例如「資料未更新」）
+    /// 有值時取代數字（例如「尚無資料」）
     let message: String?
     let detail: String?
-    /// 今日預算格的「已花」；其他格是 nil
-    var spent: Double? = nil
     let color: Color
     let spoken: String
 }
@@ -499,8 +500,8 @@ private struct HomeSlot {
 private struct HomePairRow: View {
     /// "銀行更新 HH:MM"
     let updatedNote: String?
-    /// nil ＝ 沒有今日預算可顯示（舊快照、跨週）
-    let today: HomeTodayBudget?
+    /// nil ＝ 沒有今日已花可顯示（舊快照沒有本週資料）
+    let spentToday: Double?
     let isSnapshotToday: Bool
     /// 快照日期 "MM/DD"
     let dataDate: String?
@@ -512,7 +513,7 @@ private struct HomePairRow: View {
     let savingsGap: Double?
     let narrow: Bool
 
-    /// 左側大格目前放哪一個：false＝今日預算（發薪前可使用在右）
+    /// 左側大格目前放哪一個：false＝今日已花（發薪前可使用在右）
     @AppStorage("homeMainShowsPayday") private var showsPayday: Bool = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -528,7 +529,9 @@ private struct HomePairRow: View {
     @ScaledMetric(relativeTo: .headline) private var sideMessageSize: CGFloat = 18
 
     var body: some View {
-        let stacked: Bool = dynamicTypeSize.isAccessibilitySize
+        // 窄螢幕，或小框要放「銀行資料至 MM/DD」時，大字級下左右並排會把左格擠扁，改直排
+        let crowded: Bool = dynamicTypeSize >= .xxLarge && (narrow || !isSnapshotToday)
+        let stacked: Bool = dynamicTypeSize.isAccessibilitySize || crowded
         let layout: AnyLayout = stacked
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
             : AnyLayout(HStackLayout(alignment: .bottom, spacing: narrow ? 8 : 10))
@@ -579,21 +582,13 @@ private struct HomePairRow: View {
             } else {
                 NumberText(value: slot.amount, font: .mtNumber(size: narrow ? mainNarrowSize : mainSize, weight: .heavy), color: slot.color)
             }
-            if let spent = slot.spent {
-                Text("已花 " + Formats.money(spent))
-                    .font(.system(size: mainTitleSize, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.text2)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
-            if let detail = slot.detail {
-                Text(detail)
-                    .font(.system(size: mainNoteSize, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.text3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            // 沒有內容也佔一行：兩格行數一樣，互換時整列高度才不會跳
+            Text(slot.detail ?? " ")
+                .font(.system(size: mainNoteSize, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(Theme.text3)
+                .fixedSize(horizontal: false, vertical: true)
+                .opacity(slot.detail == nil ? 0 : 1)
         }
         .modifier(HomeSwapMotion(key: slot.key, space: space, startScale: 0.72, reduceMotion: reduceMotion))
         .accessibilityElement(children: .ignore)
@@ -618,22 +613,13 @@ private struct HomePairRow: View {
                     } else {
                         NumberText(value: slot.amount, font: .mtNumber(size: sideNumberSize), color: slot.color)
                     }
-                    if let spent = slot.spent {
-                        Text("已花 " + Formats.money(spent))
-                            .font(.system(size: sideNoteSize, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.text2)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                    }
-                    if let detail = slot.detail {
-                        Text(detail)
-                            .font(.system(size: sideNoteSize, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.text3)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                    }
+                    Text(slot.detail ?? " ")
+                        .font(.system(size: sideNoteSize, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.text3)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .opacity(slot.detail == nil ? 0 : 1)
                 }
                 .modifier(HomeSwapMotion(key: slot.key, space: space, startScale: 1.25, reduceMotion: reduceMotion))
                 if stretched { Spacer(minLength: 8) }
@@ -652,7 +638,7 @@ private struct HomePairRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle(scale: 0.97))
-        .accessibilityLabel("互換今日預算與發薪前可使用")
+        .accessibilityLabel("互換今日已花與發薪前可使用")
         .accessibilityValue(slot.spoken)
     }
 
@@ -686,25 +672,19 @@ private struct HomePairRow: View {
     }
 
     private var todaySlot: HomeSlot {
-        // 快照不是今天時不講今天的事
+        let label: String = "今日已花"
+        var spoken: String = label + "尚無資料"
+        if let value = spentToday { spoken = label + " " + Formats.money(value) + " 元" }
+        // 快照不是今天時，數字只有手機記帳，要交代銀行資料到哪天
+        var detail: String? = nil
         if !isSnapshotToday {
-            var detail: String = "資料日期不明"
-            if let date = dataDate { detail = "依 " + date + " 資料" }
-            return makeTodaySlot(amount: nil, message: "資料未更新", detail: detail, spoken: "今日預算資料未更新，" + detail)
+            var text: String = "資料日期不明"
+            if let date = dataDate { text = "銀行資料至 " + date }
+            detail = text
+            spoken += "，" + text
         }
-        guard let today = today else {
-            return makeTodaySlot(amount: nil, message: "尚無資料", detail: nil, spoken: "今日預算尚無資料")
-        }
-        if today.isUsedUp {
-            let left: Double = today.usedUpRemaining
-            return makeTodaySlot(amount: left, detail: nil, spent: today.used, spoken: "今日預算 " + Formats.money(left) + " 元，已花 " + Formats.money(today.used) + " 元")
-        }
-        let spoken: String = "今日預算 " + Formats.money(today.remaining) + " 元，已花 " + Formats.money(today.used) + " 元"
-        return makeTodaySlot(amount: today.remaining, detail: nil, spent: today.used, spoken: spoken)
-    }
-
-    private func makeTodaySlot(amount: Double?, message: String? = nil, detail: String?, spent: Double? = nil, spoken: String) -> HomeSlot {
-        return HomeSlot(key: "today", label: "今日預算", amount: amount, message: message, detail: detail, spent: spent, color: Theme.today, spoken: spoken)
+        let message: String? = spentToday == nil ? "尚無資料" : nil
+        return HomeSlot(key: "today", label: label, amount: spentToday, message: message, detail: detail, color: Theme.today, spoken: spoken)
     }
 }
 

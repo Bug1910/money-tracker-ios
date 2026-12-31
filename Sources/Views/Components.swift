@@ -39,7 +39,7 @@ enum Theme {
     static let deep = Color("mt_deep")
     /// 固定扣款「設定｜實扣」框底色
     static let frame = Color("mt_frame")
-    /// 只用於今日預算數字、今日記帳圖示與金額
+    /// 只用於今日已花數字、今日記帳圖示與金額
     static let today = Color("mt_today")
     /// 只用於已存、旗子
     static let save = Color("mt_save")

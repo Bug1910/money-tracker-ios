@@ -7,6 +7,9 @@ data/
 !**/*.xcassets/Contents.json
 !**/*.xcassets/**/Contents.json
 
+# 手機連線工具留下的配對身分，不可公開
+selfIdentity.plist
+
 # 版面示意，只留本機
 design/
 

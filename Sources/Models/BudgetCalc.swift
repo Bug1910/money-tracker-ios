@@ -3,7 +3,7 @@
 // 讓首頁數字即時反映剛花的錢。公式本身由電腦端算好，這裡只做加減。
 // - 本月剩餘（BudgetFigures）：只扣「本月、未配對、非必要」（必要的已在預算裡）
 // - 可動用（LiquidFigures）：扣「本月、未配對」全部（現金已經出去了，不分必要／非必要）
-// - v8 首頁（HomeFigures）：目前餘額、儲蓄目標、今日預算
+// - v8 首頁（HomeFigures）：目前餘額、儲蓄目標、今日已花
 import Foundation
 
 enum BudgetStatus {
@@ -90,59 +90,10 @@ struct LiquidFigures {
 
     var available: Double { baseAvailable - unsyncedAll }
 
-    /// 每日額度：可動用 ÷ 距發薪天數，無條件捨去；可動用 ≤ 0 或沒有天數就 nil
-    var dailyAllowance: Double? {
-        guard let days = liquid.daysToPayday, days > 0, available > 0 else { return nil }
-        return (available / Double(days)).rounded(.down)
-    }
-
     static func make(snapshot: Snapshot, entries: [Entry]) -> LiquidFigures? {
         guard let liquid = snapshot.liquid, let base = liquid.available else { return nil }
         let unsynced: UnsyncedEntries = UnsyncedEntries.make(snapshot: snapshot, entries: entries)
         return LiquidFigures(liquid: liquid, baseAvailable: base, unsyncedAll: unsynced.all)
-    }
-}
-
-/// v6 首頁「今天還能花」：快照今日額度 − 今天手機上記的、電腦還沒配對的合計（App 端只做加減）。
-/// - 今天以前記的未配對花費，先從可動用扣掉再重算額度（可動用 ÷ 距發薪天數，無條件捨去），今天記的則直接從額度扣
-/// - 今天已花＝快照今日已花（日期是今天才算）＋今天手記
-/// - 圓環＝快照 today_spent_pct（沒有就沒有環）再加上手記占額度的百分比，夾在 0～100
-struct TodayFigures {
-    let allowance: Double
-    let spentToday: Double
-    let left: Double
-    let ringPct: Double?
-
-    var isOver: Bool { left < 0 }
-
-    static func make(snapshot: Snapshot, entries: [Entry]) -> TodayFigures? {
-        guard let liquid = snapshot.liquid, let base = liquid.available else { return nil }
-        let unsynced: UnsyncedEntries = UnsyncedEntries.make(snapshot: snapshot, entries: entries)
-        let earlier: Double = unsynced.all - unsynced.today
-        var allowance: Double
-        if base - earlier <= 0 {
-            allowance = 0
-        } else if earlier == 0, let given = liquid.dailyAllowance {
-            allowance = given
-        } else if let days = liquid.daysToPayday, days > 0 {
-            allowance = ((base - earlier) / Double(days)).rounded(.down)
-        } else if let given = liquid.dailyAllowance {
-            allowance = given
-        } else {
-            return nil
-        }
-        if allowance < 0 { allowance = 0 }
-        let todayKey: String = Formats.dayString(Date())
-        let snapIsToday: Bool = liquid.todayDate == todayKey
-        let snapSpent: Double = snapIsToday ? (liquid.todaySpent ?? 0) : 0
-        let spent: Double = snapSpent + unsynced.today
-        var ring: Double? = nil
-        if let pct = liquid.todaySpentPct {
-            let basePct: Double = snapIsToday ? pct : 0
-            let extra: Double = allowance > 0 ? unsynced.today * 100 / allowance : 0
-            ring = min(max(basePct + extra, 0), 100)
-        }
-        return TodayFigures(allowance: allowance, spentToday: spent, left: allowance - unsynced.today, ringPct: ring)
     }
 }
 
@@ -156,32 +107,8 @@ enum HomeGoalState {
     case next(Snapshot.NextGoal)
 }
 
-/// v8 首頁「今日預算」卡的數字
-struct HomeTodayBudget {
-    /// 今日預算：今天的快照用 week.today_budget；不是今天但仍同一週的快照用 week.per_day
-    let budget: Double
-    /// 今日已用：今天的快照的 week.today_spent（不是今天的快照算 0）＋手機今天記、尚未配對的合計
-    let used: Double
-    /// 剩餘＝max(0, budget − used)
-    let remaining: Double
-    /// 超出或用完時小字要顯示的今日預算剩餘（算法見 usedUpRemaining）；其他狀態與舊快照用不到，是 0
-    let usedUpRemaining: Double
-    /// 已用完：week.level 是 "over"、budget ≤ 0，或本週已用（含今天未配對記帳）超過本週預算
-    let isUsedUp: Bool
-    /// 「本週可用 Y・N 天」的 Y：week.left −手機今天記、尚未配對的合計；缺資料是 nil
-    let weekLeft: Double?
-    /// 同一行的 N；快照不是今天時剩幾天已經對不上，是 nil
-    let weekDaysLeft: Int?
-    /// 「使用金額 X / 額度」的額度；缺資料是 nil
-    let weekAllowance: Double?
-    /// 同一行的 X：week.spent ＋手機今天記、尚未配對的合計
-    let weekSpent: Double?
-    /// 「超出 Z」＝weekSpent − weekAllowance；沒有超出或缺資料是 nil
-    let weekOver: Double?
-}
-
 /// v8 首頁數字。電腦端算好的快照，App 只做加減。
-/// 對帳未通過時一律不給數字：balance、today 是 nil，goal 是 .hidden，畫面看 isReconcileFailed 顯示原因。
+/// 對帳未通過時一律不給數字：balance、spentToday 是 nil，goal 是 .hidden，畫面看 isReconcileFailed 顯示原因。
 /// 可動用金額與距發薪日不在這裡，沿用 LiquidFigures。
 struct HomeFigures {
     let isReconcileFailed: Bool
@@ -190,14 +117,14 @@ struct HomeFigures {
     /// 目前餘額＝(holdings.after_cards，沒有就 assets.total) − 尚未配對記帳合計；兩個來源都沒有就是 nil。可能是負數
     let balance: Double?
     let goal: HomeGoalState
-    /// nil ＝ 今日預算卡不顯示（快照沒有 week、缺 today_budget／per_day，或舊快照已跨週）
-    let today: HomeTodayBudget?
+    /// 今日已花；快照不是今天時只有手機記帳。nil ＝ 快照是今天但沒有本週資料（舊快照），或對帳未通過
+    let spentToday: Double?
 
     static func make(snapshot: Snapshot, entries: [Entry], today: Date = Date()) -> HomeFigures {
         let todayKey: String = Formats.dayString(today)
         let isSnapshotToday: Bool = snapshot.generatedAt == todayKey
         if snapshot.reconcileFailed {
-            return HomeFigures(isReconcileFailed: true, isSnapshotToday: isSnapshotToday, balance: nil, goal: .hidden, today: nil)
+            return HomeFigures(isReconcileFailed: true, isSnapshotToday: isSnapshotToday, balance: nil, goal: .hidden, spentToday: nil)
         }
         let unsynced: UnsyncedEntries = UnsyncedEntries.make(snapshot: snapshot, entries: entries, now: today)
 
@@ -214,99 +141,17 @@ struct HomeFigures {
             goal = .allReached
         }
 
+        var spentToday: Double? = nil
+        if !isSnapshotToday || snapshot.week != nil {
+            spentToday = HomeCalc.spentToday(week: snapshot.week, isSnapshotToday: isSnapshotToday, unsyncedToday: unsynced.today)
+        }
+
         return HomeFigures(
             isReconcileFailed: false,
             isSnapshotToday: isSnapshotToday,
             balance: balance,
             goal: goal,
-            today: todayBudget(week: snapshot.week, liquid: snapshot.liquid, isSnapshotToday: isSnapshotToday, unsyncedToday: unsynced.today, unsyncedEarlier: unsynced.all - unsynced.today, today: today)
-        )
-    }
-
-    /// today 是否落在 start（週一，"yyyy-MM-dd"）起算的七天內；start 缺或格式不對回 false
-    private static func isInWeek(start: String?, today: Date) -> Bool {
-        guard let start = start else { return false }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone.current
-        f.dateFormat = "yyyy-MM-dd"
-        guard let first = f.date(from: start) else { return false }
-        let cal = Calendar.current
-        let from: Date = cal.startOfDay(for: first)
-        let to: Date = cal.startOfDay(for: today)
-        guard let offset = cal.dateComponents([.day], from: from, to: to).day else { return false }
-        return offset >= 0 && offset < 7
-    }
-
-    /// 本週計畫額度花完後的今日預算剩餘。花完不代表今天完全不用花錢，所以改由發薪前可動用平均分給剩下的天數
-    private static func usedUpRemaining(week: Snapshot.Week, liquid: Snapshot.Liquid?, unsyncedToday: Double, unsyncedEarlier: Double, todayKey: String) -> Double {
-        // 電腦端標明已照發薪日前可動用算好：直接用它的今日預算，App 只扣今天已花與手機尚未入帳的記帳，兩邊數字才會一致
-        if week.todayBudgetBasis == "payday", let payday = week.todayBudget {
-            let paydaySpent: Double = week.todaySpent ?? 0
-            return max(0, payday - paydaySpent - unsyncedToday)
-        }
-        // 以下是舊快照（沒有 basis）或今天中途才用完本週計畫的退路
-        // 快照的今日預算扣完今天花費仍有剩才沿用；扣完是 0 可能只是電腦端仍按週額度計算，要改由可動用自算
-        if let given = week.todayBudget, given > 0 {
-            let givenSpent: Double = week.todaySpent ?? 0
-            let givenLeft: Double = given - givenSpent - unsyncedToday
-            if givenLeft > 0 { return givenLeft }
-        }
-        guard let liquid = liquid, let available = liquid.available else { return 0 }
-        guard let days = liquid.daysToPayday, days >= 1 else { return 0 }
-        // today_spent 屬於別天時不能算進今天
-        let isSpentToday: Bool = liquid.todayDate == todayKey
-        let spent: Double = isSpentToday ? (liquid.todaySpent ?? 0) : 0
-        // available 已扣掉今天帳本上的支出，加回去才是今天開始時的金額
-        // 今天以前、電腦尚未配對的記帳也要扣，才會跟畫面上的「發薪前還可使用」對得起來
-        let startPool: Double = available + spent - unsyncedEarlier
-        let start: Double = (startPool / Double(days)).rounded(.down)
-        if start <= 0 { return 0 }
-        return max(0, start - spent - unsyncedToday)
-    }
-
-    private static func todayBudget(week: Snapshot.Week?, liquid: Snapshot.Liquid?, isSnapshotToday: Bool, unsyncedToday: Double, unsyncedEarlier: Double, today: Date) -> HomeTodayBudget? {
-        guard let week = week else { return nil }
-        // 舊快照只在同一週內沿用；跨週後那週的預算已不適用
-        if !isSnapshotToday && !isInWeek(start: week.start, today: today) { return nil }
-        let source: Double? = isSnapshotToday ? week.todayBudget : week.perDay
-        guard let budget = source else { return nil }
-        let used: Double = HomeCalc.spentToday(week: week, isSnapshotToday: isSnapshotToday, unsyncedToday: unsyncedToday)
-        var weekSpent: Double? = nil
-        if let spent = week.spent {
-            weekSpent = spent + unsyncedToday
-        }
-        var weekOver: Double? = nil
-        if let spent = weekSpent, let allowance = week.allowance, spent > allowance {
-            weekOver = spent - allowance
-        }
-        let isUsedUp: Bool = week.level == "over" || budget <= 0 || weekOver != nil
-        // 本週已用完時剩餘一律是 0（舊快照的 per_day 可能仍大於 0）
-        let remaining: Double = isUsedUp ? 0 : max(0, budget - used)
-        var overRemaining: Double = 0
-        if isUsedUp && isSnapshotToday {
-            let todayKey: String = Formats.dayString(today)
-            overRemaining = usedUpRemaining(week: week, liquid: liquid, unsyncedToday: unsyncedToday, unsyncedEarlier: unsyncedEarlier, todayKey: todayKey)
-        }
-        var weekLeft: Double? = nil
-        if let left = week.left {
-            weekLeft = left - unsyncedToday
-        }
-        var weekDaysLeft: Int? = nil
-        if isSnapshotToday, let days = week.daysLeft, days > 0 {
-            weekDaysLeft = days
-        }
-        return HomeTodayBudget(
-            budget: budget,
-            used: used,
-            remaining: remaining,
-            usedUpRemaining: overRemaining,
-            isUsedUp: isUsedUp,
-            weekLeft: weekLeft,
-            weekDaysLeft: weekDaysLeft,
-            weekAllowance: week.allowance,
-            weekSpent: weekSpent,
-            weekOver: weekOver
+            spentToday: spentToday
         )
     }
 }
@@ -335,7 +180,7 @@ struct HomeSpendBucket: Identifiable {
 /// v14 首頁用的純函式
 enum HomeCalc {
     /// 今日已花＝快照的今日生活支出（快照是今天才算）＋手機今天記、尚未配對的合計。
-    /// 今日預算格與支出分析的「單日」共用，兩處數字才會一致
+    /// 首頁「今日已花」與支出分析的「單日」「單週」共用，數字才會一致
     static func spentToday(week: Snapshot.Week?, isSnapshotToday: Bool, unsyncedToday: Double) -> Double {
         let snapshotSpent: Double = isSnapshotToday ? (week?.todaySpent ?? 0) : 0
         return snapshotSpent + unsyncedToday
@@ -506,25 +351,36 @@ struct SpendWeekDay: Identifiable {
     let isToday: Bool
 }
 
+/// 本週實際扣過的固定扣款一列
+struct SpendFixedItem: Identifiable {
+    let id: String
+    let title: String
+    let amount: Double
+}
+
 struct SpendWeek {
     let days: [SpendWeekDay]
+    /// 本週生活支出（舊快照的日子沒拆分，會含固定支出，看 hasMixedDays）
     let total: Double?
     /// "M/D – M/D"
     let rangeLabel: String
     /// 資料不完整的說明
     let note: String?
-    /// 今天帳本上的固定與分期支出，沒算在今天那根長條與週累計裡
-    let todayFixedExtra: Double?
-    /// 本週生活費「已用／額度」；快照不是本週的就是 nil
-    let livingSpent: Double?
-    let livingAllowance: Double?
+    /// 有日子只能用含固定支出的合計
+    let hasMixedDays: Bool
+    /// 本週固定扣款與分期合計；快照沒有拆分資料是 nil
+    let fixedTotal: Double?
+    /// 固定扣款清單裡最近扣款日落在本週的項目
+    let fixedItems: [SpendFixedItem]
+    /// 快照有固定扣款清單（支出頁那邊有東西可看）
+    let hasChargeList: Bool
 }
 
 /// 單日畫面的內容
 struct SpendDayFigures {
     let date: Date
     let amount: Double?
-    /// 今天帳本上另有、不算在「今日已花」裡的固定與分期支出
+    /// 這天另有、不算在 amount 裡的固定支出
     let fixedExtra: Double?
     /// 這天沒有銀行資料，amount 只有手機記帳
     let phoneOnly: Bool
@@ -533,6 +389,10 @@ struct SpendDayFigures {
 /// 每日支出序列：電腦端帳本的每日合計＋手機尚未配對的記帳
 struct SpendSeries {
     private let bank: [String: Double]
+    /// 電腦端拆好的生活花費與固定支出；舊快照是空的
+    private let bankLiving: [String: Double]
+    private let bankFixed: [String: Double]
+    private let charges: [Snapshot.FixedCharge]
     private let phone: [String: Double]
     private let today: Date
     private let todayKey: String
@@ -542,9 +402,13 @@ struct SpendSeries {
 
     static func make(snapshot: Snapshot, entries: [Entry], now: Date = Date()) -> SpendSeries {
         var bank: [String: Double] = [:]
+        var bankLiving: [String: Double] = [:]
+        var bankFixed: [String: Double] = [:]
         for month in snapshot.months {
             for day in month.daily {
                 if let spending = day.spending { bank[day.date] = spending }
+                if let value = day.living { bankLiving[day.date] = value }
+                if let value = day.fixed { bankFixed[day.date] = value }
             }
         }
         var phone: [String: Double] = [:]
@@ -552,12 +416,12 @@ struct SpendSeries {
             phone[entry.date, default: 0] += entry.amount
         }
         let todayKey: String = Formats.dayString(now)
-        // 快照是今天且有本週資料時，跟今日預算格一樣缺 today_spent 就當 0
+        // 快照是今天且有本週資料時，缺 today_spent 就當 0
         var living: Double? = nil
         if snapshot.generatedAt == todayKey, let week = snapshot.week {
             living = week.todaySpent ?? 0
         }
-        return SpendSeries(bank: bank, phone: phone, today: now, todayKey: todayKey, livingToday: living, week: snapshot.week)
+        return SpendSeries(bank: bank, bankLiving: bankLiving, bankFixed: bankFixed, charges: snapshot.fixedCharges, phone: phone, today: now, todayKey: todayKey, livingToday: living, week: snapshot.week)
     }
 
     /// 某天的全部支出；沒有任何資料是 nil
@@ -566,16 +430,26 @@ struct SpendSeries {
         return phone[key]
     }
 
-    /// 今天的生活支出（跟今日預算格的「已花」同一個算法）；快照不是今天是 nil
+    /// 某天的生活花費；電腦端沒拆分的日子退回全部支出
+    private func living(_ key: String) -> Double? {
+        if let value = bankLiving[key] { return value + (phone[key] ?? 0) }
+        return total(key)
+    }
+
+    /// 今天的生活支出（跟首頁「今日已花」同一個算法）；快照不是今天是 nil
     private var spentToday: Double? {
         if livingToday == nil { return nil }
         return HomeCalc.spentToday(week: week, isSnapshotToday: true, unsyncedToday: phone[todayKey] ?? 0)
     }
 
-    /// 今天帳本上超出生活支出的部分（固定與分期）；不足 1 元不提
-    private var fixedExtraToday: Double? {
-        guard let living = livingToday, let value = bank[todayKey] else { return nil }
-        let extra: Double = value - living
+    /// 某天另外的固定支出；不足 1 元不提。今天沒有拆分欄位時，用帳本合計減今日生活支出
+    private func fixedExtra(_ key: String) -> Double? {
+        var extra: Double = 0
+        if let value = bankFixed[key] {
+            extra = value
+        } else if key == todayKey, let living = livingToday, let value = bank[key] {
+            extra = value - living
+        }
         return extra >= 1 ? extra : nil
     }
 
@@ -595,27 +469,31 @@ struct SpendSeries {
         let date: Date = SpendDates.add(-back, to: today)
         let key: String = Formats.dayString(date)
         if key == todayKey, let spent = spentToday {
-            return SpendDayFigures(date: date, amount: spent, fixedExtra: fixedExtraToday, phoneOnly: false)
+            return SpendDayFigures(date: date, amount: spent, fixedExtra: fixedExtra(key), phoneOnly: false)
         }
-        return SpendDayFigures(date: date, amount: total(key), fixedExtra: nil, phoneOnly: bank[key] == nil && phone[key] != nil)
+        return SpendDayFigures(date: date, amount: living(key), fixedExtra: fixedExtra(key), phoneOnly: bank[key] == nil && phone[key] != nil)
     }
 
-    /// 本週（週一～週日）
+    /// 本週（週一～週日），每天只算生活花費
     func currentWeek() -> SpendWeek {
         let monday: Date = SpendDates.monday(of: today)
         var days: [SpendWeekDay] = []
         var sum: Double? = nil
         var missing: [String] = []
+        var hasMixedDays: Bool = false
+        var fixedTotal: Double? = nil
         for offset in 0..<7 {
             let key: String = Formats.dayString(SpendDates.add(offset, to: monday))
             var amount: Double? = nil
             if key <= todayKey {
-                // 今天那根跟「單日」、今日預算格的已花同一個數字
+                // 今天那根跟「單日」、首頁「今日已花」同一個數字
                 if key == todayKey, let spent = spentToday {
                     amount = spent
                 } else {
-                    amount = total(key)
+                    amount = living(key)
+                    if bankLiving[key] == nil && bank[key] != nil { hasMixedDays = true }
                 }
+                if let value = bankFixed[key] { fixedTotal = (fixedTotal ?? 0) + value }
                 if bank[key] == nil && !(key == todayKey && livingToday != nil) { missing.append(key) }
             }
             if let value = amount { sum = (sum ?? 0) + value }
@@ -632,16 +510,15 @@ struct SpendSeries {
         }
 
         let mondayKey: String = days.first?.key ?? ""
-        var livingSpent: Double? = nil
-        var livingAllowance: Double? = nil
-        if let week = week, week.start == mondayKey, let spent = week.spent, let allowance = week.allowance {
-            var unsynced: Double = 0
-            for day in days where day.key <= todayKey { unsynced += phone[day.key] ?? 0 }
-            livingSpent = spent + unsynced
-            livingAllowance = allowance
+        var fixedItems: [SpendFixedItem] = []
+        for charge in charges {
+            // 估計型沒有實扣金額，不列
+            guard let date = charge.lastDate, let amount = charge.lastAmount,
+                  date >= mondayKey, date <= todayKey else { continue }
+            fixedItems.append(SpendFixedItem(id: charge.id, title: charge.title, amount: amount))
         }
 
         let range: String = SpendDates.short(mondayKey) + " – " + SpendDates.short(days.last?.key ?? "")
-        return SpendWeek(days: days, total: sum, rangeLabel: range, note: note, todayFixedExtra: fixedExtraToday, livingSpent: livingSpent, livingAllowance: livingAllowance)
+        return SpendWeek(days: days, total: sum, rangeLabel: range, note: note, hasMixedDays: hasMixedDays, fixedTotal: fixedTotal, fixedItems: fixedItems, hasChargeList: !charges.isEmpty)
     }
 }

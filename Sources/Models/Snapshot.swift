@@ -262,17 +262,23 @@ struct Snapshot: Decodable {
         }
     }
 
-    /// 一天的帳本支出（含固定支出）
+    /// 一天的帳本支出。spending 含固定支出；新快照另拆成 living＋fixed（兩者相加等於 spending）
     struct DaySpending: Decodable {
         let date: String
         let spending: Double?
+        /// 生活花費；舊快照沒有
+        let living: Double?
+        /// 固定扣款與分期；舊快照沒有
+        let fixed: Double?
 
-        enum CodingKeys: String, CodingKey { case date, spending }
+        enum CodingKeys: String, CodingKey { case date, spending, living, fixed }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             date = c.lenient(String.self, .date) ?? ""
             spending = c.lenient(Double.self, .spending)
+            living = c.lenient(Double.self, .living)
+            fixed = c.lenient(Double.self, .fixed)
         }
     }
 

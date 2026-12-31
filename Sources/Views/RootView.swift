@@ -16,7 +16,7 @@ struct RootView: View {
     @State private var tab: AppTab = .home
     /// 支出頁上方切換停在哪一個（2＝固定扣款）
     @State private var spendMode: Int = 0
-    /// 事項頁帶去支出頁的次數；支出頁看到它變了就捲回最上面
+    /// 首頁或事項頁帶去支出頁的次數；支出頁看到它變了就捲回最上面
     @State private var spendJump: Int = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -26,7 +26,7 @@ struct RootView: View {
         VStack(spacing: 0) {
             TabView(selection: $tab) {
                 page(title: "首頁", isHome: true) { (snap: Snapshot) -> AnyView in
-                    AnyView(HomeView(snapshot: snap, entries: store.visibleEntries, isCovered: showAdd, isBusy: store.busy, store: store))
+                    AnyView(HomeView(snapshot: snap, entries: store.visibleEntries, isCovered: showAdd, isBusy: store.busy, store: store, openFixedCharges: openFixedCharges))
                 }
                 .tabItem { Label("首頁", systemImage: "house") }
                 .tag(AppTab.home)
@@ -38,11 +38,7 @@ struct RootView: View {
                 .tag(AppTab.spend)
 
                 page(title: "事項") { (snap: Snapshot) -> AnyView in
-                    AnyView(ItemsView(snapshot: snap, openFixedCharges: {
-                        spendMode = 2
-                        spendJump += 1
-                        tab = .spend
-                    }))
+                    AnyView(ItemsView(snapshot: snap, openFixedCharges: openFixedCharges))
                 }
                 .tabItem { Label("事項", systemImage: "checklist") }
                 .tag(AppTab.items)
@@ -91,6 +87,13 @@ struct RootView: View {
                 store.lastRemoved = nil
             }
         }
+    }
+
+    /// 首頁與事項頁共用：切到支出頁的固定扣款清單
+    private func openFixedCharges() {
+        spendMode = 2
+        spendJump += 1
+        tab = .spend
     }
 
     private var emptyKind: EmptyKind {

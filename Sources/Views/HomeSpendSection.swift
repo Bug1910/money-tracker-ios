@@ -15,6 +15,8 @@ struct HomeSpendSection: View {
     let phoneNote: String?
     /// "銀行更新 HH:MM"
     let updatedNote: String?
+    /// 切到支出頁並停在固定扣款清單
+    let openFixedCharges: () -> Void
 
     /// 0 單日／1 單週／2 單月
     @AppStorage("homeSpendRange") private var range: Int = 1
@@ -197,7 +199,7 @@ struct HomeSpendSection: View {
                 note("僅含手機記帳")
             }
             if let extra = figures.fixedExtra {
-                note("另有固定與分期支出 " + Formats.money(extra))
+                note("另有固定支出 " + Formats.money(extra))
             }
             if let updated = updatedNote {
                 note(updated)
@@ -227,7 +229,7 @@ struct HomeSpendSection: View {
     @ViewBuilder
     private var weekPanel: some View {
         let week: SpendWeek = series.currentWeek()
-        caption("週累計支出", week.rangeLabel)
+        caption("週生活支出", week.rangeLabel)
         // 舊格式快照沒有每日支出、手機也沒記帳時，不畫 0 與空圖（0 會被看成這週沒花錢）
         if !series.hasDailyData && (week.total ?? 0) == 0 {
             note("尚無每日支出資料")
@@ -236,8 +238,8 @@ struct HomeSpendSection: View {
             if let text = week.note {
                 note(text)
             }
-            if let extra = week.todayFixedExtra {
-                note("未含今日固定與分期支出 " + Formats.money(extra))
+            if week.hasMixedDays {
+                note("部分日期含固定支出")
             }
             if dynamicTypeSize.isAccessibilitySize {
                 weekRows(week.days)
@@ -245,16 +247,101 @@ struct HomeSpendSection: View {
                 weekColumns(week.days)
             }
         }
-        if let spent = week.livingSpent, let allowance = week.livingAllowance {
-            // 一行放不下時括號說明整段換到第二行，「固定」兩字才不會被拆開
-            let amounts: String = "生活費 " + Formats.money(spent) + "／" + Formats.money(allowance)
-            ViewThatFits(in: .horizontal) {
-                note(amounts + "（不含固定支出）")
-                note(amounts + "\n（不含固定支出）")
-            }
-            .multilineTextAlignment(.trailing)
-            .frame(maxWidth: .infinity, alignment: .trailing)
+        if week.fixedTotal != nil || !week.fixedItems.isEmpty {
+            fixedBlock(week)
         }
+    }
+
+    // MARK: - 單週的固定支出
+
+    private static let fixedRowLimit: Int = 4
+
+    /// 有固定扣款清單時整段可點，跟事項頁的入口去同一處
+    @ViewBuilder
+    private func fixedBlock(_ week: SpendWeek) -> some View {
+        if week.hasChargeList {
+            Button(action: openFixedCharges) {
+                fixedContent(week, showsChevron: true)
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityLabel(spokenFixed(week))
+            .accessibilityHint("開啟支出頁的固定扣款清單")
+        } else {
+            fixedContent(week, showsChevron: false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spokenFixed(week))
+        }
+    }
+
+    private func fixedContent(_ week: SpendWeek, showsChevron: Bool) -> some View {
+        let shown: [SpendFixedItem] = Array(week.fixedItems.prefix(HomeSpendSection.fixedRowLimit))
+        let hidden: Int = week.fixedItems.count - shown.count
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                if let total = week.fixedTotal {
+                    fixedRow("本週固定支出", total, isHeader: true)
+                } else {
+                    Text("固定支出")
+                        .font(.system(size: rowSize, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                }
+                ForEach(shown) { (item: SpendFixedItem) in
+                    fixedRow(item.title, item.amount, isHeader: false)
+                }
+                if hidden > 0 {
+                    note("另有 \(hidden) 項")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(Rectangle())
+    }
+
+    /// 左名稱、右金額；放不下改兩行
+    private func fixedRow(_ name: String, _ value: Double, isHeader: Bool) -> some View {
+        let title: Text = Text(name)
+            .font(.system(size: isHeader ? rowSize : captionSize, weight: isHeader ? .bold : .medium))
+            .foregroundStyle(isHeader ? Theme.text : Theme.text2)
+        let amount: Text = Text(Formats.money(value))
+            .font(.system(size: isHeader ? rowSize : captionSize, weight: isHeader ? .bold : .semibold))
+            .foregroundStyle(Theme.text)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                title.lineLimit(1)
+                Spacer(minLength: 0)
+                amount.lineLimit(1)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                title.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                amount.lineLimit(1).minimumScaleFactor(0.5)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .monospacedDigit()
+    }
+
+    private func spokenFixed(_ week: SpendWeek) -> String {
+        var parts: [String] = []
+        if let total = week.fixedTotal {
+            parts.append("本週固定支出 " + Formats.money(total) + " 元")
+        } else {
+            parts.append("固定支出")
+        }
+        for item in week.fixedItems.prefix(HomeSpendSection.fixedRowLimit) {
+            parts.append(item.title + " " + Formats.money(item.amount) + " 元")
+        }
+        let hidden: Int = week.fixedItems.count - HomeSpendSection.fixedRowLimit
+        if hidden > 0 { parts.append("另有 \(hidden) 項") }
+        return parts.joined(separator: "，")
     }
 
     private static let weekNames: [String] = ["一", "二", "三", "四", "五", "六", "日"]
