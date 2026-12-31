@@ -216,17 +216,23 @@ struct Snapshot: Decodable {
         }
     }
 
-    /// v8：存款與卡費彙總（App 只用到扣除卡費後的金額）
+    /// v8：存款與卡費彙總。v14 首頁大字可切換「存款合計／扣卡後餘額」，多讀前兩欄
     struct Holdings: Decodable {
         let afterCards: Double?
+        let depositTotal: Double?
+        let cardDue: Double?
 
         enum CodingKeys: String, CodingKey {
             case afterCards = "after_cards"
+            case depositTotal = "deposit_total"
+            case cardDue = "card_due"
         }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             afterCards = c.lenient(Double.self, .afterCards)
+            depositTotal = c.lenient(Double.self, .depositTotal)
+            cardDue = c.lenient(Double.self, .cardDue)
         }
     }
 
@@ -519,6 +525,21 @@ struct Snapshot: Decodable {
         let estimate: Bool
 
         var isYearly: Bool { period == "年" }
+
+        /// 電腦端判定日期不符
+        var hasDateDifference: Bool {
+            return check == "不同" && diffs.contains { (line: String) -> Bool in line.hasPrefix("日期") }
+        }
+
+        /// 實扣減設定（整數元）。電腦端沒判定金額不符就是 nil：有些項目刻意不比金額，不能自己標多扣
+        var amountDifference: Double? {
+            guard check == "不同",
+                  diffs.contains(where: { (line: String) -> Bool in line.hasPrefix("金額") }),
+                  let actual = lastAmount,
+                  let planned = amount else { return nil }
+            let difference: Double = (actual - planned).rounded()
+            return difference == 0 ? nil : difference
+        }
 
         /// 與扣款紀錄不符時列上顯示的字；相符是 nil。估計項目本來就會跟實扣不同，不標
         var mismatchLabel: String? {

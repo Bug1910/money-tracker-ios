@@ -490,7 +490,7 @@ struct AddEntryView: View {
                 .background(amountValue == nil ? Theme.card.opacity(0.6) : Theme.accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(Theme.line.opacity(amountValue == nil ? 0.28 : 0), lineWidth: 1)
+                        .stroke(Theme.line.opacity(amountValue == nil ? 1 : 0), lineWidth: 1)
                 )
         }
         .buttonStyle(PressableStyle())
@@ -564,7 +564,7 @@ private struct ChipLook: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         let fill: Color = filled ? (solid ? Theme.accent : Theme.accent.opacity(0.18)) : Theme.card
         let ink: Color = (filled && solid) ? Theme.onAccent : Theme.text
-        let edge: Color = (filled || active) ? Theme.accent : Theme.line.opacity(0.5)
+        let edge: Color = (filled || active) ? Theme.accent : Theme.line
         return content
             .foregroundStyle(ink)
             .background(fill, in: shape)

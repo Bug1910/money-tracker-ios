@@ -83,7 +83,11 @@ struct HomeRecentRow: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(minHeight: 52)
-            .background(Theme.line.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Theme.line, lineWidth: 1)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
@@ -376,7 +380,7 @@ private struct UndoBar: View {
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(Theme.line.opacity(0.18), lineWidth: 1)
+                .stroke(Theme.line, lineWidth: 1)
         )
     }
 

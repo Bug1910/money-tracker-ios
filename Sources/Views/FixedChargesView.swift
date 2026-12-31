@@ -1,5 +1,5 @@
-// 角色：固定扣款清單（支出頁第三個切換）。上面是每月合計，下面逐筆列出；需核對的項目可點開看原因。
-// 回傳的是數個 Section，要放在 List 裡用。順序照電腦端給的，這裡不重排。
+// 角色：固定扣款清單（支出頁第三個切換）。上面是每月預計扣款，下面分「有差異／估計／一致」三層。
+// 只回傳內容本身，捲動容器由支出頁提供。各層裡的順序照電腦端給的，這裡不重排。
 import SwiftUI
 
 struct FixedChargesView: View {
@@ -10,29 +10,40 @@ struct FixedChargesView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded: Set<String> = []
-    /// 箭頭欄寬跟著字級放大；每列同寬，金額右緣才會對齊
-    @ScaledMetric(relativeTo: .footnote) private var arrowWidth: CGFloat = 16
 
     private var charges: [Snapshot.FixedCharge] {
         return snapshot.fixedCharges
     }
 
-    private var monthlyCharges: [Snapshot.FixedCharge] {
-        return charges.filter { (c: Snapshot.FixedCharge) -> Bool in c.period == "月" }
-    }
-
     /// 年繳不攤進每月，只加月繳的設定金額
     private var monthlyTotal: Double {
         var sum: Double = 0
-        for charge in monthlyCharges {
+        for charge in charges where charge.period == "月" {
             sum += charge.amount ?? 0
         }
         return sum
     }
 
-    /// 只算列上看得到不符標籤的，數字才對得起來
+    /// 與事項頁入口列同一個判斷（mismatchLabel），兩邊項數才會一致
     private var mismatched: [Snapshot.FixedCharge] {
-        return charges.filter { (c: Snapshot.FixedCharge) -> Bool in mismatchText(c) != nil }
+        return charges.filter { (c: Snapshot.FixedCharge) -> Bool in c.mismatchLabel != nil }
+    }
+
+    private var estimated: [Snapshot.FixedCharge] {
+        return charges.filter { (c: Snapshot.FixedCharge) -> Bool in c.estimate }
+    }
+
+    private var matched: [Snapshot.FixedCharge] {
+        return charges.filter { (c: Snapshot.FixedCharge) -> Bool in !c.estimate && c.mismatchLabel == nil }
+    }
+
+    /// 只加列上有「多扣／少扣」標籤的金額差，合計才等於各標籤相加
+    private var differenceTotal: Double {
+        var sum: Double = 0
+        for charge in mismatched {
+            sum += charge.amountDifference ?? 0
+        }
+        return sum
     }
 
     /// 今天到下次發薪日之間還沒扣的項目名稱；沒有就是空字串
@@ -53,164 +64,517 @@ struct FixedChargesView: View {
 
     var body: some View {
         if charges.isEmpty {
-            Section {
-                Text("尚無固定扣款資料")
-                    .foregroundStyle(Theme.text2)
-                    .frame(minHeight: 44)
-            }
-            .listRowBackground(Theme.card)
+            Text("尚無固定扣款資料")
+                .foregroundStyle(Theme.text2)
+                .mtCard()
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
         } else {
-            summarySection
-            listSection
+            VStack(alignment: .leading, spacing: 0) {
+                summaryBlock
+                if !mismatched.isEmpty {
+                    differenceLayer
+                        .padding(.top, 8)
+                }
+                if !estimated.isEmpty {
+                    estimateLayer
+                }
+                if !matched.isEmpty {
+                    matchedLayer
+                }
+                checkedNote
+            }
         }
     }
 
     // MARK: - 合計
 
-    private var summarySection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    pairRow(title: "每月固定合計", value: Formats.money(monthlyTotal), valueFont: Font.title3.weight(.semibold))
-                    note("含估計值，不含年繳")
-                }
-                .accessibilityElement(children: .combine)
-
-                // 金額用電腦端算好的數字，App 不自己推算發薪期
-                if let due = snapshot.liquid?.fixedOutflowsTotal {
-                    VStack(alignment: .leading, spacing: 2) {
-                        pairRow(title: "發薪日前待扣", value: Formats.money(due), valueFont: Font.body)
-                        if !dueNames.isEmpty {
-                            note(dueNames)
-                        }
+    private var summaryBlock: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 0) {
+                label("每月預計扣款", size: 16, weight: .bold)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .lastTextBaseline, spacing: 10) {
+                        totalNumber
+                        Spacer(minLength: 0)
+                        label("含估計、不含年繳", size: 15, weight: .semibold)
                     }
-                    .accessibilityElement(children: .combine)
+                    VStack(alignment: .leading, spacing: 0) {
+                        totalNumber.minimumScaleFactor(0.5)
+                        label("含估計、不含年繳", size: 15, weight: .semibold)
+                    }
                 }
             }
-            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+            .accessibilityElement(children: .combine)
 
-            if !mismatched.isEmpty {
-                mismatchButton
+            // 金額用電腦端算好的數字，App 不自己推算發薪期
+            if let due = snapshot.liquid?.fixedOutflowsTotal {
+                let names: String = dueNames.isEmpty ? "" : "（" + dueNames + "）"
+                label("發薪日前待扣 " + Formats.money(due) + names, size: 13, weight: .medium, color: Theme.text2)
             }
         }
-        .listRowBackground(Theme.card)
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .padding(.bottom, 22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            AuroraBackground(fadeTop: true)
+        }
     }
 
-    private var mismatchButton: some View {
-        Button {
-            showFirstMismatch()
-        } label: {
-            HStack(spacing: 8) {
-                Text("\(mismatched.count) 項與扣款紀錄不符")
-                    .foregroundStyle(Theme.text)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
+    private var totalNumber: some View {
+        number(Formats.money(monthlyTotal), size: 42)
+    }
+
+    // MARK: - 有差異
+
+    private var differenceLayer: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // 整列標題可點：展開第一筆並捲過去
+            Button {
+                showFirstMismatch()
+            } label: {
+                differenceHeader
+                    .frame(minHeight: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle(scale: 0.98))
+            .accessibilityHint("展開第一筆有差異的項目")
+
+            ForEach(mismatched) { (charge: Snapshot.FixedCharge) in
+                VStack(alignment: .leading, spacing: 0) {
+                    if charge.id != mismatched.first?.id {
+                        separator
+                    }
+                    differenceRow(charge)
+                }
+                .id(charge.id)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card)
+    }
+
+    private var differenceHeader: some View {
+        let title: String = "有差異 \(mismatched.count) 項"
+        let total: Double = differenceTotal
+        let totalText: String = (total < 0 ? "合計少扣 " : "合計多扣 ") + Formats.money(abs(total))
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                label(title, size: 16, weight: .bold)
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Theme.accent)
-                    .frame(width: arrowWidth)
-                    .accessibilityHidden(true)
+                if total != 0 {
+                    label(totalText, size: 14, weight: .semibold, color: Theme.text2)
+                }
             }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressableStyle())
-    }
-
-    private func note(_ text: String) -> some View {
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(Theme.text2)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    /// 左標題右金額；放不下或輔助字級時改上下排
-    @ViewBuilder
-    private func pairRow(title: String, value: String, valueFont: Font) -> some View {
-        let label = Text(title).foregroundStyle(Theme.text)
-        let number = Text(value)
-            .font(valueFont)
-            .monospacedDigit()
-            .foregroundStyle(Theme.text)
-        if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 2) {
-                label.fixedSize(horizontal: false, vertical: true)
-                number
+                label(title, size: 16, weight: .bold)
+                if total != 0 {
+                    label(totalText, size: 14, weight: .semibold, color: Theme.text2)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func differenceRow(_ charge: Snapshot.FixedCharge) -> some View {
+        let isOpen: Bool = expanded.contains(charge.id)
+        return Button {
+            toggle(charge.id)
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                titleLine(charge.title) {
+                    differenceTag(charge)
+                }
+                metaLine(charge)
+                    .padding(.top, 2)
+                figureBox(
+                    leftTitle: "設定",
+                    leftValue: Formats.money(charge.amount),
+                    rightTitle: actualTitle(charge),
+                    rightValue: Formats.money(charge.lastAmount),
+                    isOpen: isOpen
+                )
+                .padding(.top, 8)
+
+                if isOpen {
+                    detail(charge)
+                        .transition(AnyTransition.opacity.animation(.linear(duration: 0.2)))
+                }
+            }
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle(scale: 0.98))
+        .accessibilityValue(isOpen ? "已展開" : "已收合")
+    }
+
+    @ViewBuilder
+    private func differenceTag(_ charge: Snapshot.FixedCharge) -> some View {
+        if let difference: Double = charge.amountDifference {
+            DiffTag(difference: difference)
+        } else {
+            // 沒有金額差：只有日期不同，或是未設定／尚無紀錄
+            let text: String = charge.hasDateDifference ? "日期不同" : (charge.mismatchLabel ?? "")
+            Text(text)
+                .modifier(MetricFont(size: 15, weight: .heavy))
+                .foregroundStyle(Theme.onDiff)
+                .lineLimit(1)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 2)
+                .background(Theme.diff, in: Capsule())
+                .fixedSize()
+        }
+    }
+
+    private func metaLine(_ charge: Snapshot.FixedCharge) -> some View {
+        var parts: [String] = []
+        if !charge.account.isEmpty { parts.append(charge.account) }
+        if charge.isYearly {
+            parts.append("年繳")
+        } else if charge.day > 0 {
+            parts.append("每月 \(charge.day) 日")
+        }
+        let main: String = parts.joined(separator: "・")
+        let late: String = offsetText(charge)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                label(main, size: 15, weight: .semibold, color: Theme.text2)
+                if !late.isEmpty {
+                    label(late, size: 13, weight: .semibold, color: Theme.date)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                label(main, size: 15, weight: .semibold, color: Theme.text2)
+                if !late.isEmpty {
+                    label(late, size: 13, weight: .semibold, color: Theme.date)
+                }
+            }
+        }
+    }
+
+    private func detail(_ charge: Snapshot.FixedCharge) -> some View {
+        let account: String = charge.account.isEmpty ? "—" : charge.account
+        let actual: String = charge.lastDate.map { (iso: String) -> String in dayText(iso) } ?? "—"
+        return VStack(alignment: .leading, spacing: 0) {
+            detailLine("扣款帳戶", [account])
+            detailLine("設定扣款日", [settingDayText(charge)])
+            detailLine("實際扣款日", [actual])
+            if !charge.diffs.isEmpty {
+                detailLine("差異說明", charge.diffs)
+            }
+            // 年繳不在每月合計裡，不能寫這一句
+            if !charge.isYearly {
+                label("每月預計扣款以設定金額計算", size: 13, weight: .medium, color: Theme.text3)
+                    .padding(.top, 6)
+            }
+        }
+        .padding(.top, 10)
+        .padding(.horizontal, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func detailLine(_ title: String, _ values: [String]) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                label(title, size: 15, weight: .medium, color: Theme.text3)
+                Spacer(minLength: 0)
+                detailValues(values, alignment: .trailing)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                label(title, size: 15, weight: .medium, color: Theme.text3)
+                detailValues(values, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func detailValues(_ values: [String], alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 2) {
+            ForEach(Array(values.enumerated()), id: \.offset) { (pair: (offset: Int, element: String)) in
+                label(pair.element, size: 15, weight: .bold)
+            }
+        }
+    }
+
+    // MARK: - 估計
+
+    private var estimateLayer: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            label("估計 \(estimated.count) 項", size: 16, weight: .bold)
+            ForEach(estimated) { (charge: Snapshot.FixedCharge) in
+                VStack(alignment: .leading, spacing: 0) {
+                    if charge.id != estimated.first?.id {
+                        separator
+                    }
+                    estimateRow(charge)
+                }
+                .id(charge.id)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.deep)
+    }
+
+    private func estimateRow(_ charge: Snapshot.FixedCharge) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            titleLine(charge.title) {
+                EstimateTag()
+            }
+            if !charge.account.isEmpty {
+                label(charge.account, size: 15, weight: .semibold, color: Theme.text2)
+                    .padding(.top, 2)
+            }
+            figureBox(
+                leftTitle: "設定估計值",
+                leftValue: Formats.money(charge.amount),
+                rightTitle: "近 3 個月平均",
+                rightValue: Formats.money(charge.averageAmount),
+                isOpen: nil
+            )
+            .padding(.top, 8)
+        }
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - 一致
+
+    private var matchedLayer: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            label("一致 \(matched.count) 項", size: 16, weight: .bold)
+            ForEach(matched) { (charge: Snapshot.FixedCharge) in
+                VStack(alignment: .leading, spacing: 0) {
+                    if charge.id != matched.first?.id {
+                        separator
+                    }
+                    matchedRow(charge)
+                }
+                .id(charge.id)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func matchedRow(_ charge: Snapshot.FixedCharge) -> some View {
+        var parts: [String] = []
+        if charge.isYearly { parts.append("年繳") }
+        if !charge.account.isEmpty { parts.append(charge.account) }
+        if let date: String = charge.lastDate {
+            // 年繳的日期帶年份，才分得出是哪一年扣的
+            parts.append(charge.isYearly ? fullDayText(date) : dayText(date))
+        }
+        let info: String = parts.joined(separator: "・")
+        let checked: Bool = charge.check == "一致"
+
+        return HStack(spacing: 8) {
+            // 沒有核對結果的項目不打勾，位置照留讓名稱對齊
+            Image(systemName: "checkmark")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.text2)
+                .frame(width: 16)
+                .opacity(checked ? 1 : 0)
+                .accessibilityLabel("一致")
+                .accessibilityHidden(!checked)
+            matchedContent(charge, info: info)
+        }
+        .padding(.vertical, 6)
+        .frame(minHeight: 48)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func matchedContent(_ charge: Snapshot.FixedCharge, info: String) -> some View {
+        let amount: String = Formats.money(charge.amount)
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                label(charge.title, size: 16, weight: .semibold)
+                label(info, size: 14, weight: .semibold, color: Theme.text2)
+                number(amount, size: 18)
+                    .minimumScaleFactor(0.5)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if charge.isYearly {
+            twoLineContent(charge.title, info: info, amount: amount)
         } else {
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    label.fixedSize()
+                HStack(spacing: 8) {
+                    label(charge.title, size: 16, weight: .semibold)
                     Spacer(minLength: 0)
-                    number.fixedSize()
+                    label(info, size: 14, weight: .semibold, color: Theme.text2)
+                    number(amount, size: 18)
+                        .frame(minWidth: 46, alignment: .trailing)
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    label.fixedSize(horizontal: false, vertical: true)
-                    number
+                twoLineContent(charge.title, info: info, amount: amount)
+            }
+        }
+    }
+
+    private func twoLineContent(_ title: String, info: String, amount: String) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                label(title, size: 16, weight: .semibold)
+                label(info, size: 14, weight: .semibold, color: Theme.text2)
+            }
+            Spacer(minLength: 0)
+            number(amount, size: 18)
+                .fixedSize()
+                .frame(minWidth: 46, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder
+    private var checkedNote: some View {
+        if !snapshot.fixedChargesCheckedAt.isEmpty {
+            label("更新於 " + dayText(snapshot.fixedChargesCheckedAt), size: 13, weight: .medium, color: Theme.text3)
+                .padding(.horizontal, 20)
+                .padding(.top, 10)
+                .padding(.bottom, 16)
+        } else {
+            Color.clear.frame(height: 16)
+        }
+    }
+
+    // MARK: - 共用零件
+
+    private var separator: some View {
+        Rectangle()
+            .fill(Theme.line)
+            .frame(height: 1)
+            .accessibilityHidden(true)
+    }
+
+    private func label(_ text: String, size: CGFloat, weight: Font.Weight, color: Color = Theme.text) -> some View {
+        Text(text)
+            .modifier(MetricFont(size: size, weight: weight))
+            .monospacedDigit()
+            .foregroundStyle(color)
+            .multilineTextAlignment(.leading)
+    }
+
+    private func number(_ text: String, size: CGFloat) -> some View {
+        Text(text)
+            .modifier(MetricFont(size: size, weight: .heavy, rounded: true))
+            .foregroundStyle(Theme.text)
+            .lineLimit(1)
+    }
+
+    /// 名稱在左、標籤在右；放不下或大字級改上下排
+    @ViewBuilder
+    private func titleLine<Tag: View>(_ title: String, @ViewBuilder tag: () -> Tag) -> some View {
+        let badge: Tag = tag()
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                label(title, size: 17, weight: .bold)
+                badge
+            }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    label(title, size: 17, weight: .bold)
+                    Spacer(minLength: 0)
+                    badge
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    label(title, size: 17, weight: .bold)
+                    badge
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
-    // MARK: - 清單
-
-    private var listSection: some View {
-        Section {
-            ForEach(charges) { (charge: Snapshot.FixedCharge) in
-                row(charge)
-            }
-        } header: {
-            Text("固定扣款")
-        } footer: {
-            if !snapshot.fixedChargesCheckedAt.isEmpty {
-                Text("更新於 " + dayText(snapshot.fixedChargesCheckedAt))
-            }
-        }
-        .listRowBackground(Theme.card)
-    }
-
-    /// 只有電腦端給了差異句子的列才能點開；其他列放透明箭頭佔位
-    @ViewBuilder
-    private func row(_ charge: Snapshot.FixedCharge) -> some View {
-        if charge.diffs.isEmpty {
-            HStack(spacing: 8) {
-                summary(charge)
-                arrow("chevron.down").hidden()
-            }
-            .frame(minHeight: 44)
-            .accessibilityElement(children: .combine)
-        } else {
-            let isOpen: Bool = expanded.contains(charge.id)
-            Button {
-                toggle(charge.id)
-            } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        summary(charge)
-                        arrow(isOpen ? "chevron.up" : "chevron.down")
-                    }
-                    .frame(minHeight: 44)
-
-                    if isOpen {
-                        detail(charge)
-                    }
+    /// 兩個數字並排的框。isOpen 有值時右側多一欄展開箭頭
+    private func figureBox(leftTitle: String, leftValue: String, rightTitle: String, rightValue: String, isOpen: Bool?) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return Group {
+            if typeSize.isAccessibilitySize {
+                stackedFigures(leftTitle: leftTitle, leftValue: leftValue, rightTitle: rightTitle, rightValue: rightValue, isOpen: isOpen)
+            } else {
+                // 窄螢幕先縮欄內距，再放不下才改上下排
+                ViewThatFits(in: .horizontal) {
+                    sideFigures(leftTitle: leftTitle, leftValue: leftValue, rightTitle: rightTitle, rightValue: rightValue, isOpen: isOpen, inset: 14)
+                    sideFigures(leftTitle: leftTitle, leftValue: leftValue, rightTitle: rightTitle, rightValue: rightValue, isOpen: isOpen, inset: 10)
+                    stackedFigures(leftTitle: leftTitle, leftValue: leftValue, rightTitle: rightTitle, rightValue: rightValue, isOpen: isOpen)
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(PressableStyle())
-            .accessibilityValue(isOpen ? "已展開" : "已收合")
+        }
+        .background(Theme.frame, in: shape)
+        .overlay(shape.strokeBorder(Theme.line, lineWidth: 1))
+    }
+
+    private func sideFigures(leftTitle: String, leftValue: String, rightTitle: String, rightValue: String, isOpen: Bool?, inset: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            figure(leftTitle, leftValue, inset: inset, keepsWidth: true)
+            figure(rightTitle, rightValue, inset: inset, keepsWidth: true)
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(Theme.line).frame(width: 1)
+                }
+            if let open = isOpen {
+                chevron(open)
+                    .padding(.horizontal, inset - 2)
+                    .frame(maxHeight: .infinity)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(Theme.line).frame(width: 1)
+                    }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func stackedFigures(leftTitle: String, leftValue: String, rightTitle: String, rightValue: String, isOpen: Bool?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            figure(leftTitle, leftValue, inset: 14, keepsWidth: false)
+            separator
+            figure(rightTitle, rightValue, inset: 14, keepsWidth: false)
+            if let open = isOpen {
+                separator
+                chevron(open)
+                    .frame(maxWidth: .infinity, minHeight: 32)
+            }
         }
     }
 
-    private func arrow(_ name: String) -> some View {
-        Image(systemName: name)
-            .font(.footnote.weight(.semibold))
+    /// keepsWidth：並排時不准壓縮數字，放不下才會讓外層換下一種排法
+    private func figure(_ title: String, _ value: String, inset: CGFloat, keepsWidth: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            label(title, size: 14, weight: .semibold, color: Theme.text3)
+            number(value, size: 23)
+                .minimumScaleFactor(0.5)
+        }
+        .fixedSize(horizontal: keepsWidth, vertical: false)
+        .padding(.horizontal, inset)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func chevron(_ isOpen: Bool) -> some View {
+        Image(systemName: "chevron.down")
+            .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(Theme.accent)
-            .frame(width: arrowWidth)
+            .rotationEffect(.degrees(isOpen ? 180 : 0))
+            // 減少動態效果時箭頭直接換向
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isOpen)
             .accessibilityHidden(true)
+    }
+
+    // MARK: - 展開與捲動
+
+    private var expandAnimation: Animation? {
+        return reduceMotion ? nil : Animation.easeInOut(duration: 0.25)
     }
 
     private func toggle(_ id: String) {
@@ -222,21 +586,19 @@ struct FixedChargesView: View {
         } else {
             next.remove(id)
         }
-        withAnimation(reduceMotion ? nil : .default) { expanded = next }
+        withAnimation(expandAnimation) { expanded = next }
         if opening { reveal(id) }
     }
 
     private func showFirstMismatch() {
         guard let first: Snapshot.FixedCharge = mismatched.first else { return }
-        if !first.diffs.isEmpty {
-            var next: Set<String> = expanded
-            next.insert(first.id)
-            withAnimation(reduceMotion ? nil : .default) { expanded = next }
-        }
+        var next: Set<String> = expanded
+        next.insert(first.id)
+        withAnimation(expandAnimation) { expanded = next }
         reveal(first.id)
     }
 
-    /// 等展開後的列高定下來再捲，否則只會用收合時的高度計算，下緣仍被記帳鈕蓋住
+    /// 等展開後的列高定下來再捲，否則只會用收合時的高度計算
     private func reveal(_ id: String) {
         // 輔助字級時一列可能比畫面高，要從列首看起
         let anchor: UnitPoint? = typeSize.isAccessibilitySize ? UnitPoint.top : nil
@@ -246,152 +608,77 @@ struct FixedChargesView: View {
         }
     }
 
-    @ViewBuilder
-    private func summary(_ charge: Snapshot.FixedCharge) -> some View {
-        if typeSize.isAccessibilitySize {
-            stacked(charge)
-        } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        titleText(charge).fixedSize()
-                        if !scheduleText(charge).isEmpty {
-                            note(scheduleText(charge)).fixedSize()
-                        }
-                        mismatchTag(charge).fixedSize()
-                    }
-                    Spacer(minLength: 0)
-                    VStack(alignment: .trailing, spacing: 2) {
-                        amountText(charge).fixedSize()
-                        estimateTag(charge)
-                        if !statusText(charge).isEmpty {
-                            note(statusText(charge)).fixedSize()
-                        }
-                    }
-                }
-                stacked(charge)
-            }
-        }
-    }
-
-    private func stacked(_ charge: Snapshot.FixedCharge) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            titleText(charge).fixedSize(horizontal: false, vertical: true)
-            if !scheduleText(charge).isEmpty {
-                note(scheduleText(charge))
-            }
-            // 直排時金額仍靠右，跟其他列對齊同一條線
-            amountText(charge)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            estimateTag(charge)
-            if !statusText(charge).isEmpty {
-                note(statusText(charge))
-            }
-            // 直排時寬度有限（大字級），文字要能換行
-            mismatchTag(charge).fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func titleText(_ charge: Snapshot.FixedCharge) -> some View {
-        Text(charge.title)
-            .foregroundStyle(Theme.text)
-            .multilineTextAlignment(.leading)
-    }
-
-    private func amountText(_ charge: Snapshot.FixedCharge) -> some View {
-        Text(Formats.money(shownAmount(charge)))
-            .monospacedDigit()
-            .foregroundStyle(Theme.text)
-    }
-
-    @ViewBuilder
-    private func estimateTag(_ charge: Snapshot.FixedCharge) -> some View {
-        if charge.estimate {
-            TagCapsule(text: "估計").fixedSize()
-        }
-    }
-
-    /// 不用膠囊外框：外框會跟「估計」分不出來，也像按鈕
-    @ViewBuilder
-    private func mismatchTag(_ charge: Snapshot.FixedCharge) -> some View {
-        if let text: String = mismatchText(charge) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Image(systemName: "exclamationmark.circle")
-                    .accessibilityHidden(true)
-                Text(text)
-            }
-            .font(.footnote)
-            .foregroundStyle(Theme.text2)
-        }
-    }
-
-    private func detail(_ charge: Snapshot.FixedCharge) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(charge.diffs.enumerated()), id: \.offset) { (pair: (offset: Int, element: String)) in
-                note(pair.element)
-            }
-            if let date = charge.lastDate, let amount = charge.lastAmount {
-                note("最近扣款 " + dayText(date) + "　" + Formats.money(amount))
-            }
-            if !charge.estimate && !charge.isYearly && charge.check == "不同" {
-                note("合計採設定金額；設定由電腦端調整")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, 4)
-    }
-
     // MARK: - 文字
 
-    private func shownAmount(_ charge: Snapshot.FixedCharge) -> Double? {
-        // 估計項目也顯示設定的估計值：合計加的是這個數字，各列相加才會等於合計；近 3 個月平均放副標
-        if charge.estimate { return charge.amount ?? charge.averageAmount }
-        return charge.amount
+    private func actualTitle(_ charge: Snapshot.FixedCharge) -> String {
+        guard let date: String = charge.lastDate else { return "實扣" }
+        return dayText(date) + " 實扣"
     }
 
-    private func scheduleText(_ charge: Snapshot.FixedCharge) -> String {
-        // 估計項目沒有固定扣款日，副標改交代近 3 個月的實際平均，讓人對照估計值
-        if charge.estimate {
-            guard let average: Double = charge.averageAmount else { return "" }
-            return "近 3 個月平均 " + Formats.money(average)
+    /// 實扣日相對最接近的設定扣款日差幾天。月底設定、次月初才扣的情形，要跟上個月的設定日比
+    private func schedule(_ charge: Snapshot.FixedCharge) -> (month: Int, day: Int, offset: Int)? {
+        if charge.isYearly || charge.day <= 0 { return nil }
+        guard let iso: String = charge.lastDate else { return nil }
+        let parts: [Int] = String(iso.prefix(10))
+            .split(separator: "-")
+            .compactMap { (piece: Substring) -> Int? in Int(piece) }
+        guard parts.count == 3 else { return nil }
+        // 快照日期是西元；不能跟著手機的曆法設定（例如民國曆）
+        let calendar = Calendar(identifier: .gregorian)
+        guard let actual = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12)),
+              let first = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: 1, hour: 12)) else { return nil }
+        var best: (month: Int, day: Int, offset: Int)? = nil
+        for shift in [0, -1, 1] {
+            guard let start = calendar.date(byAdding: .month, value: shift, to: first),
+                  let range = calendar.range(of: .day, in: .month, for: start),
+                  let candidate = calendar.date(byAdding: .day, value: min(charge.day, range.count) - 1, to: start),
+                  let offset = calendar.dateComponents([.day], from: candidate, to: actual).day else { continue }
+            if let current = best, abs(current.offset) <= abs(offset) { continue }
+            best = (month: calendar.component(.month, from: candidate), day: calendar.component(.day, from: candidate), offset: offset)
         }
-        var parts: [String] = []
-        if !charge.account.isEmpty { parts.append(charge.account) }
-        // 快照沒有月份欄位，年繳只寫週期；扣款日期由狀態字的下次日期交代
-        if charge.isYearly {
-            parts.append("年繳")
-        } else if charge.day > 0 {
-            parts.append("每月 \(charge.day) 日")
-        }
-        return parts.joined(separator: "・")
+        return best
     }
 
-    private func statusText(_ charge: Snapshot.FixedCharge) -> String {
-        if charge.paid { return "本期已扣" }
-        if let next = charge.nextDate, !next.isEmpty { return "下次 " + dayText(next, yearIfFar: true) }
-        return ""
+    /// 電腦端判定日期不符才寫；算不出來就是空字串
+    private func offsetText(_ charge: Snapshot.FixedCharge) -> String {
+        guard charge.hasDateDifference, let found = schedule(charge), found.offset != 0 else { return "" }
+        return found.offset > 0 ? "日期晚 \(found.offset) 日" : "日期早 \(-found.offset) 日"
     }
 
-    /// "yyyy-MM-dd" 變不補零的 "M/D"；yearIfFar 時超過 180 天帶年份，年繳才不會被看成已過期。格式不對原樣回傳
-    private func dayText(_ iso: String, yearIfFar: Bool = false) -> String {
-        let day10: String = String(iso.prefix(10))
-        let parts: [Substring] = day10.split(separator: "-")
+    private func settingDayText(_ charge: Snapshot.FixedCharge) -> String {
+        if let found = schedule(charge) { return "\(found.month)/\(found.day)" }
+        if !charge.isYearly && charge.day > 0 { return "每月 \(charge.day) 日" }
+        return "—"
+    }
+
+    /// "yyyy-MM-dd" 變不補零的 "M/D"。格式不對原樣回傳
+    private func dayText(_ iso: String) -> String {
+        let parts: [Substring] = String(iso.prefix(10)).split(separator: "-")
         guard parts.count == 3,
-              let year: Int = Int(parts[0]),
               let month: Int = Int(parts[1]),
               let day: Int = Int(parts[2]) else { return iso }
-        let short: String = "\(month)/\(day)"
-        if yearIfFar, let away: Int = Formats.daysFromToday(day10), away > 180 {
-            return "\(year)/" + short
-        }
-        return short
+        return "\(month)/\(day)"
     }
 
-    /// 判斷寫在資料模型裡，事項頁的不符項數才會跟這裡同一個算法
-    private func mismatchText(_ charge: Snapshot.FixedCharge) -> String? {
-        return charge.mismatchLabel
+    /// "yyyy-MM-dd" 變 "yyyy/MM/dd"
+    private func fullDayText(_ iso: String) -> String {
+        return String(iso.prefix(10)).replacingOccurrences(of: "-", with: "/")
+    }
+}
+
+/// 照定稿的字級，同時跟著系統字級放大
+private struct MetricFont: ViewModifier {
+    @ScaledMetric private var size: CGFloat
+    private let weight: Font.Weight
+    private let rounded: Bool
+
+    init(size: CGFloat, weight: Font.Weight, rounded: Bool = false) {
+        self._size = ScaledMetric(wrappedValue: size, relativeTo: .body)
+        self.weight = weight
+        self.rounded = rounded
+    }
+
+    func body(content: Content) -> some View {
+        content.font(rounded ? Font.mtNumber(size: size, weight: weight) : Font.system(size: size, weight: weight))
     }
 }

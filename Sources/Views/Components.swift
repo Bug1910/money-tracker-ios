@@ -1,13 +1,14 @@
 // 角色：各畫面共用的小零件（色票、空狀態、橫條、金額列、標籤膠囊）。
 // 放這裡是為了讓首頁／分類／帳款不要各寫一份同樣的東西。
-// 顏色全部來自 Assets.xcassets 的 Color Set（淺色／深色各一組，DESIGN_v2 第 8 節 WCAG 實算），程式只用名字。
+// 顏色全部來自 Assets.xcassets 的 Color Set（v14 深海極光：App 只做深色，兩組外觀同值），程式只用名字。
+// 檔尾是 v14 共用元件：極光、浪線、分段切換、差異／估計標籤、數字字體。
 import SwiftUI
 
-/// DESIGN_v2 色票。名字對應 Assets.xcassets/<name>.colorset
+/// v14 色票。名字對應 Assets.xcassets/<name>.colorset
 enum Theme {
     /// 主文字、大數字
     static let text = Color("mt_text")
-    /// 日期、備註
+    /// 次要標題、帳戶行、日期、備註
     static let text2 = Color("mt_text2")
     /// 分隔線、膠囊框
     static let line = Color("mt_line")
@@ -25,12 +26,47 @@ enum Theme {
     static let bar1 = Color("mt_bar1")
     static let bar2 = Color("mt_bar2")
     static let bar3 = Color("mt_bar3")
-    /// 主要按鈕上的字（深色模式是深色，白字對 accent 不合格）
+    /// 主要按鈕上的字（深色字；白字對 accent 對比不足）
     static let onAccent = Color("mt_on_accent")
-    /// v6：頁面底色（深色近黑、淺色淡灰）
+    /// 頁面底色
     static let bg = Color("mt_bg")
-    /// v6：卡片底色（比頁面高一階）
+    /// 卡片底色（比頁面高一階）
     static let card = Color("mt_card")
+
+    /// 調淡的字：算式行、NT$、尚差、框內小標
+    static let text3 = Color("mt_text3")
+    /// 固定扣款「估計」層底色
+    static let deep = Color("mt_deep")
+    /// 固定扣款「設定｜實扣」框底色
+    static let frame = Color("mt_frame")
+    /// 只用於今日預算數字、今日記帳圖示與金額
+    static let today = Color("mt_today")
+    /// 只用於已存、旗子
+    static let save = Color("mt_save")
+    /// 「多扣 N」標籤的底與字
+    static let diff = Color("mt_diff")
+    static let onDiff = Color("mt_on_diff")
+    /// 「日期晚 N 日」
+    static let date = Color("mt_date")
+    /// 首頁次要格按鈕的底與框
+    static let side = Color("mt_side")
+    static let sideEdge = Color("mt_side_edge")
+    /// 底部列底色
+    static let dock = Color("mt_dock")
+    /// 極光下緣浪線
+    static let wave = Color("mt_wave")
+
+    /// 支出色塊底色（金額大到小）；超出的序號一律用最後一色
+    static func tile(_ index: Int) -> Color {
+        let names: [String] = ["mt_tile1", "mt_tile2", "mt_tile3", "mt_tile4"]
+        return Color(names[min(max(index, 0), names.count - 1)])
+    }
+
+    /// 大字級支出橫條顏色（金額大到小）
+    static func shade(_ index: Int) -> Color {
+        let names: [String] = ["mt_accent", "mt_shade2", "mt_shade3", "mt_shade4"]
+        return Color(names[min(max(index, 0), names.count - 1)])
+    }
 
     /// 圓餅各段顏色：同一個藍色由深到淺，最後一個灰色給「其他」（不靠顏色分辨，旁邊一定有文字清單）
     static func slice(_ index: Int) -> Color {
@@ -50,18 +86,23 @@ extension View {
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(Theme.line.opacity(0.18), lineWidth: 1)
+                    .stroke(Theme.line, lineWidth: 1)
             )
     }
 }
 
 /// 按下去會微縮的彈性按鈕（尊重「減少動態效果」）
 struct PressableStyle: ButtonStyle {
+    var scale: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(scale: CGFloat = 0.96) {
+        self.scale = scale
+    }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1.0)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? scale : 1.0)
             .opacity(configuration.isPressed ? 0.85 : 1.0)
             .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
     }
@@ -79,7 +120,7 @@ struct AnimatedBar: View {
             let width: CGFloat = shown > 0 ? max(8, proxy.size.width * CGFloat(min(shown, 1))) : 0
             return AnyView(
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.line.opacity(0.18))
+                    Capsule().fill(Theme.line)
                     Capsule().fill(color).frame(width: width)
                 }
             )
@@ -175,7 +216,7 @@ struct RatioBar: View {
             let width: CGFloat = proxy.size.width * CGFloat(clamped)
             return AnyView(
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.gray.opacity(0.15))
+                    Capsule().fill(Theme.line)
                     Capsule().fill(color).frame(width: width)
                 }
             )
@@ -236,6 +277,10 @@ struct StatusCapsule: View {
 /// 數值改變時的共同曲線（0.6 秒）
 enum Motion {
     static let valueChange: Animation = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.6)
+    /// 首頁大字切換的逐位滾動
+    static let roll: Animation = Animation.timingCurve(0.2, 0.85, 0.25, 1, duration: 0.45)
+    /// 雙數字互換（尾端略微回彈）
+    static let swap: Animation = Animation.timingCurve(0.2, 0.9, 0.25, 1.08, duration: 0.45)
 }
 
 /// 金額文字：第一次出現就是最終值；只有值改變時才由舊值過渡到新值。nil 顯示「—」
@@ -243,6 +288,7 @@ struct NumberText: View {
     let value: Double?
     let font: Font
     var color: Color = Theme.text
+    var animation: Animation = Motion.valueChange
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -253,7 +299,7 @@ struct NumberText: View {
             .lineLimit(1)
             .minimumScaleFactor(0.4)
             .contentTransition(reduceMotion ? ContentTransition.identity : ContentTransition.numericText(value: value ?? 0))
-            .animation(reduceMotion ? nil : Motion.valueChange, value: value)
+            .animation(reduceMotion ? nil : animation, value: value)
     }
 }
 
@@ -272,5 +318,328 @@ struct RiseIn: ViewModifier {
                 let fade: Animation = Animation.linear(duration: 0.2)
                 withAnimation(reduceMotion ? fade : rise) { shown = true }
             }
+    }
+}
+
+// MARK: - v14 深海極光共用元件
+
+extension Font {
+    /// 金額用：圓體、等寬數字。字級固定，要跟著系統字級走的呼叫端自己用 @ScaledMetric 傳進來
+    static func mtNumber(size: CGFloat, weight: Font.Weight = .bold) -> Font {
+        return Font.system(size: size, weight: weight, design: .rounded).monospacedDigit()
+    }
+}
+
+/// 示意圖向量路徑的座標系（375×320，拉伸填滿），換算到實際大小
+private struct ViewBoxMap {
+    let box: CGRect
+    let rect: CGRect
+
+    func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+        return CGPoint(
+            x: rect.minX + (x - box.minX) / box.width * rect.width,
+            y: rect.minY + (y - box.minY) / box.height * rect.height
+        )
+    }
+}
+
+private let auroraViewBox: CGRect = CGRect(x: 0, y: 0, width: 375, height: 320)
+
+/// 靜態浪線。預設只取浪線所在的那一條帶狀範圍，可單獨當分隔線：
+/// `WaveDivider().stroke(Theme.wave, lineWidth: 2.5).frame(height: 16)`
+struct WaveDivider: Shape {
+    var viewBox: CGRect
+
+    init(viewBox: CGRect = CGRect(x: 0, y: 288, width: 375, height: 30)) {
+        self.viewBox = viewBox
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let map = ViewBoxMap(box: viewBox, rect: rect)
+        var path = Path()
+        path.move(to: map.point(-40, 312))
+        path.addCurve(to: map.point(190, 304), control1: map.point(50, 290), control2: map.point(120, 294))
+        path.addCurve(to: map.point(415, 290), control1: map.point(260, 314), control2: map.point(305, 316))
+        return path
+    }
+}
+
+/// 右上的紫色光幕
+private struct VioletRibbon: Shape {
+    func path(in rect: CGRect) -> Path {
+        let map = ViewBoxMap(box: auroraViewBox, rect: rect)
+        var path = Path()
+        path.move(to: map.point(140, -20))
+        path.addLine(to: map.point(420, -20))
+        path.addLine(to: map.point(420, 190))
+        path.addCurve(to: map.point(286, 178), control1: map.point(372, 150), control2: map.point(340, 214))
+        path.addCurve(to: map.point(140, -20), control1: map.point(232, 142), control2: map.point(214, 58))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// 沿下緣的青色光幕
+private struct TealRibbon: Shape {
+    func path(in rect: CGRect) -> Path {
+        let map = ViewBoxMap(box: auroraViewBox, rect: rect)
+        var path = Path()
+        path.move(to: map.point(-40, 70))
+        path.addCurve(to: map.point(180, 180), control1: map.point(40, 130), control2: map.point(108, 92))
+        path.addCurve(to: map.point(415, 168), control1: map.point(252, 268), control2: map.point(306, 250))
+        path.addLine(to: map.point(415, 290))
+        path.addCurve(to: map.point(190, 292), control1: map.point(330, 318), control2: map.point(262, 286))
+        path.addCurve(to: map.point(-40, 308), control1: map.point(118, 298), control2: map.point(60, 262))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// 三段直向漸層的上色：iOS 18 用 MeshGradient，iOS 17 用 LinearGradient
+private struct AuroraFill<S: Shape>: View {
+    let shape: S
+    let colors: [Color]
+    /// 三個色點在整塊高度上的位置（示意圖是相對於路徑外框，這裡已換算成整塊）
+    let stops: [CGFloat]
+
+    var body: some View {
+        if #available(iOS 18.0, *) {
+            shape.fill(mesh)
+        } else {
+            shape.fill(
+                LinearGradient(
+                    stops: [
+                        Gradient.Stop(color: colors[0], location: stops[0]),
+                        Gradient.Stop(color: colors[1], location: stops[1]),
+                        Gradient.Stop(color: colors[2], location: stops[2])
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+        }
+    }
+
+    @available(iOS 18.0, *)
+    private var mesh: MeshGradient {
+        let top: Float = Float(stops[0])
+        let middle: Float = Float(stops[1])
+        let bottom: Float = Float(stops[2])
+        let points: [SIMD2<Float>] = [
+            SIMD2<Float>(0, 0), SIMD2<Float>(1, 0),
+            SIMD2<Float>(0, top), SIMD2<Float>(1, top),
+            SIMD2<Float>(0, middle), SIMD2<Float>(1, middle),
+            SIMD2<Float>(0, bottom), SIMD2<Float>(1, bottom),
+            SIMD2<Float>(0, 1), SIMD2<Float>(1, 1)
+        ]
+        let meshColors: [Color] = [
+            colors[0], colors[0],
+            colors[0], colors[0],
+            colors[1], colors[1],
+            colors[2], colors[2],
+            colors[2], colors[2]
+        ]
+        return MeshGradient(width: 2, height: 5, points: points, colors: meshColors)
+    }
+}
+
+/// 靜態極光背景（透明底，放在 Theme.bg 之上）。`shift` 改變時兩片光幕橫移一次；減少動態效果時完全不動。
+struct AuroraBackground: View {
+    var shift: Bool
+    var showsWave: Bool
+    /// 固定扣款頁：上緣淡出，不碰到分段切換
+    var fadeTop: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(shift: Bool = false, showsWave: Bool = true, fadeTop: Bool = false) {
+        self.shift = shift
+        self.showsWave = showsWave
+        self.fadeTop = fadeTop
+    }
+
+    var body: some View {
+        let moved: Bool = shift && !reduceMotion
+        return ZStack {
+            AuroraFill(
+                shape: VioletRibbon(),
+                colors: [
+                    Color(.sRGB, red: 109.0 / 255, green: 82.0 / 255, blue: 217.0 / 255, opacity: 0.10),
+                    Color(.sRGB, red: 122.0 / 255, green: 92.0 / 255, blue: 230.0 / 255, opacity: 0.55),
+                    Color(.sRGB, red: 142.0 / 255, green: 108.0 / 255, blue: 240.0 / 255, opacity: 0.10)
+                ],
+                stops: [0.01, 0.48, 0.67]
+            )
+            .blur(radius: 9)
+            .offset(x: moved ? -26 : 0)
+
+            ZStack {
+                AuroraFill(
+                    shape: TealRibbon(),
+                    colors: [
+                        Color(.sRGB, red: 20.0 / 255, green: 154.0 / 255, blue: 142.0 / 255, opacity: 0),
+                        Color(.sRGB, red: 20.0 / 255, green: 154.0 / 255, blue: 142.0 / 255, opacity: 0.17),
+                        Color(.sRGB, red: 23.0 / 255, green: 168.0 / 255, blue: 152.0 / 255, opacity: 0.46)
+                    ],
+                    stops: [0.22, 0.67, 0.96]
+                )
+                .blur(radius: 9)
+                if showsWave {
+                    WaveDivider(viewBox: auroraViewBox).stroke(Theme.wave, lineWidth: 2.5)
+                }
+            }
+            .offset(x: moved ? 22 : 0)
+        }
+        .animation(reduceMotion ? nil : Animation.easeInOut(duration: 0.6), value: shift)
+        .clipped()
+        .mask(
+            LinearGradient(
+                stops: [
+                    Gradient.Stop(color: fadeTop ? Color.clear : Color.black, location: 0),
+                    Gradient.Stop(color: Color.black, location: fadeTop ? 0.55 : 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 兩或三段的分段切換。`.glass` 用在首頁極光上（寬度隨內容），`.solid` 用在固定扣款頁（撐滿）。
+struct SegmentedPill: View {
+    enum Style {
+        case glass
+        case solid
+    }
+
+    let titles: [String]
+    @Binding var selection: Int
+    let style: Style
+    let label: String
+    @Namespace private var space
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .subheadline) private var fontSize: CGFloat = 15
+
+    init(titles: [String], selection: Binding<Int>, style: Style = .glass, label: String = "顯示切換") {
+        self.titles = titles
+        self._selection = selection
+        self.style = style
+        self.label = label
+    }
+
+    private var inset: CGFloat { return style == .glass ? 2 : 4 }
+
+    var body: some View {
+        // 大字級橫排放不下，改上下排
+        let stacked: Bool = dynamicTypeSize.isAccessibilitySize
+        let layout: AnyLayout = stacked
+            ? AnyLayout(VStackLayout(spacing: inset))
+            : AnyLayout(HStackLayout(spacing: inset))
+        return layout {
+            ForEach(titles.indices, id: \.self) { (index: Int) in
+                segment(index, fill: style == .solid || stacked)
+            }
+        }
+        // 選中底是單獨一層、墊在所有文字下面，滑動時不會蓋到別段的字
+        .background {
+            indicator
+                .id(reduceMotion ? selection : -1)
+                .transition(.opacity)
+                .matchedGeometryEffect(id: selection, in: space, isSource: false)
+        }
+        .padding(inset)
+        .background(
+            style == .glass ? Theme.bg.opacity(0.55) : Color("mt_seg_track"),
+            in: RoundedRectangle(cornerRadius: 22 + inset)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22 + inset)
+                .strokeBorder(style == .glass ? Color.white.opacity(0.16) : Color("mt_seg_edge"), lineWidth: 1)
+        )
+        .animation(Animation.easeInOut(duration: 0.25), value: selection)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
+
+    private var indicator: some View {
+        RoundedRectangle(cornerRadius: 22)
+            .fill(style == .glass ? Theme.accent.opacity(0.26) : Color("mt_seg_on"))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22)
+                    .strokeBorder(
+                        style == .glass ? Theme.accent : Color("mt_seg_on_edge"),
+                        lineWidth: style == .glass ? 1.5 : 1
+                    )
+            )
+    }
+
+    private func segment(_ index: Int, fill: Bool) -> some View {
+        let selected: Bool = index == selection
+        let strong: Font.Weight = style == .glass ? .bold : .heavy
+        let ink: Color = selected ? (style == .glass ? Theme.text : Theme.onAccent) : Theme.text2
+        return Button(action: { selection = index }) {
+            ZStack {
+                // 先用粗體佔位，選中變粗時寬度不跳
+                Text(titles[index])
+                    .font(.system(size: fontSize, weight: strong))
+                    .hidden()
+                    .accessibilityHidden(true)
+                Text(titles[index])
+                    .font(.system(size: fontSize, weight: selected ? strong : .semibold))
+                    .foregroundStyle(ink)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, style == .glass ? 16 : 6)
+            .frame(maxWidth: fill ? CGFloat.infinity : nil, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .matchedGeometryEffect(id: index, in: space)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// 「多扣 N／少扣 N」實心淡紫標籤。difference＝實扣減設定，正數是多扣
+struct DiffTag: View {
+    let difference: Double
+    @ScaledMetric(relativeTo: .subheadline) private var fontSize: CGFloat = 15
+
+    init(difference: Double) {
+        self.difference = difference
+    }
+
+    var body: some View {
+        Text((difference < 0 ? "少扣 " : "多扣 ") + Formats.money(abs(difference)))
+            .font(.mtNumber(size: fontSize, weight: .heavy))
+            .foregroundStyle(Theme.onDiff)
+            .lineLimit(1)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 2)
+            .background(Theme.diff, in: Capsule())
+            .fixedSize()
+    }
+}
+
+/// 低調的「估計」標籤
+struct EstimateTag: View {
+    @ScaledMetric(relativeTo: .subheadline) private var fontSize: CGFloat = 14
+
+    init() {}
+
+    var body: some View {
+        Text("估計")
+            .font(.system(size: fontSize, weight: .bold))
+            .foregroundStyle(Theme.text2)
+            .lineLimit(1)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 2)
+            .background(
+                Color(.sRGB, red: 160.0 / 255, green: 178.0 / 255, blue: 230.0 / 255, opacity: 0.16),
+                in: Capsule()
+            )
+            .fixedSize()
     }
 }

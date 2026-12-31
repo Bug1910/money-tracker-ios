@@ -155,8 +155,6 @@ struct HomeTodayBudget {
     let usedUpRemaining: Double
     /// 已用完：week.level 是 "over"、budget ≤ 0，或本週已用（含今天未配對記帳）超過本週預算
     let isUsedUp: Bool
-    /// 已用比例 0～1（首頁儀表畫的是 1 − 這個值）：budget > 0 時為 used ÷ budget（夾在 0～1），否則 1
-    let ringRatio: Double
     /// 「本週可用 Y・N 天」的 Y：week.left −手機今天記、尚未配對的合計；缺資料是 nil
     let weekLeft: Double?
     /// 同一行的 N；快照不是今天時剩幾天已經對不上，是 nil
@@ -169,7 +167,7 @@ struct HomeTodayBudget {
     let weekOver: Double?
 }
 
-/// v8 首頁數字。電腦端算好的快照，App 只做加減（除了圓環比例）。
+/// v8 首頁數字。電腦端算好的快照，App 只做加減。
 /// 對帳未通過時一律不給數字：balance、today 是 nil，goal 是 .hidden，畫面看 isReconcileFailed 顯示原因。
 /// 可動用金額與距發薪日不在這裡，沿用 LiquidFigures。
 struct HomeFigures {
@@ -279,10 +277,6 @@ struct HomeFigures {
             let todayKey: String = Formats.dayString(today)
             overRemaining = usedUpRemaining(week: week, liquid: liquid, unsyncedToday: unsyncedToday, unsyncedEarlier: unsyncedEarlier, todayKey: todayKey)
         }
-        var ringRatio: Double = 1
-        if budget > 0 {
-            ringRatio = min(1, max(0, used / budget))
-        }
         var weekLeft: Double? = nil
         if let left = week.left {
             weekLeft = left - unsyncedToday
@@ -297,12 +291,83 @@ struct HomeFigures {
             remaining: remaining,
             usedUpRemaining: overRemaining,
             isUsedUp: isUsedUp,
-            ringRatio: ringRatio,
             weekLeft: weekLeft,
             weekDaysLeft: weekDaysLeft,
             weekAllowance: week.allowance,
             weekSpent: weekSpent,
             weekOver: weekOver
         )
+    }
+}
+
+/// v14 首頁大字可切換的兩個金額（手機未配對記帳已扣）
+struct HomeBalancePair {
+    let deposit: Double
+    let cardDue: Double
+    let afterCards: Double
+}
+
+/// v14 儲蓄里程碑「再存 need，達成 goal」
+struct HomeMilestone {
+    let goal: Double
+    let need: Double
+}
+
+/// v14 支出分布的一塊
+struct HomeSpendBucket: Identifiable {
+    /// 金額大到小的序號，「其他」排最後
+    let id: Int
+    let name: String
+    let amount: Double
+}
+
+/// v14 首頁用的純函式
+enum HomeCalc {
+    /// 三個欄位缺任何一個（舊快照）或對帳未通過就是 nil，畫面退回單一的目前餘額
+    static func balancePair(snapshot: Snapshot, entries: [Entry]) -> HomeBalancePair? {
+        if snapshot.reconcileFailed { return nil }
+        guard let holdings = snapshot.holdings,
+              let deposit = holdings.depositTotal,
+              let cardDue = holdings.cardDue,
+              let afterCards = holdings.afterCards else { return nil }
+        // 手機剛記的錢兩邊都扣，算式「存款合計 − 信用卡應繳」才會等於扣卡後餘額
+        let unsynced: Double = UnsyncedEntries.make(snapshot: snapshot, entries: entries).all
+        return HomeBalancePair(deposit: deposit - unsynced, cardDue: cardDue, afterCards: afterCards - unsynced)
+    }
+
+    /// 下一個里程碑＝比已存金額大的下一個 5,000 倍數，最多到目標金額；已達目標是 nil
+    static func milestone(saved: Double, target: Double?) -> HomeMilestone? {
+        if let target = target, saved >= target { return nil }
+        let step: Double = 5000
+        // 已存是負數時仍從第一階起算，才不會出現「達成 0」
+        var goal: Double = ((max(saved, 0) / step).rounded(.down) + 1) * step
+        if let target = target, goal > target { goal = target }
+        return HomeMilestone(goal: goal, need: goal - saved)
+    }
+
+    /// 前三大類別＋「其他」。名稱本來就是「其他」的類別併進「其他」，畫面才不會出現兩塊
+    static func spendBuckets(items: [(name: String, amount: Double)], rest: Double) -> [HomeSpendBucket] {
+        var named: [(name: String, amount: Double)] = []
+        var other: Double = max(rest, 0)
+        for item in items where item.amount > 0 {
+            if item.name == "其他" {
+                other += item.amount
+            } else {
+                named.append(item)
+            }
+        }
+        named.sort { $0.amount > $1.amount }
+        var list: [HomeSpendBucket] = []
+        for (index, item) in named.enumerated() {
+            if index < 3 {
+                list.append(HomeSpendBucket(id: index, name: item.name, amount: item.amount))
+            } else {
+                other += item.amount
+            }
+        }
+        if other > 0 {
+            list.append(HomeSpendBucket(id: 3, name: "其他", amount: other))
+        }
+        return list
     }
 }

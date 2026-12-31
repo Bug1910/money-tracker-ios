@@ -32,47 +32,55 @@ struct SpendView: View {
 
     var body: some View {
         ScrollViewReader { (proxy: ScrollViewProxy) in
-            list(proxy: proxy)
+            // 固定扣款要滿版分層，用自己的捲動頁；另外兩個模式維持原本的清單
+            ZStack {
+                if mode == 2 {
+                    fixedPage(proxy: proxy)
+                } else {
+                    list
+                }
+            }
+            .background(Theme.bg.ignoresSafeArea())
+            .onAppear {
+                if selectedMonth.isEmpty { selectedMonth = snapshot.thisMonth?.month ?? "" }
+            }
+            .onChange(of: jump) { (_: Int, _: Int) in
+                proxy.scrollTo(SpendView.topID, anchor: .top)
+            }
         }
     }
 
-    private func list(proxy: ScrollViewProxy) -> some View {
-        // 固定扣款清單較長，上方留白收緊；另外兩個模式維持原樣
-        let compact: Bool = mode == 2
-        let pickerPad: CGFloat = compact ? 0 : 8
-        let topMargin: CGFloat? = compact ? CGFloat(0) : nil
-        let spacing: ListSectionSpacing = compact ? ListSectionSpacing.compact : ListSectionSpacing.default
+    private var modePill: some View {
+        SegmentedPill(titles: ["本月", "近三個月", "固定扣款"], selection: $mode, style: .solid, label: "範圍")
+    }
 
-        return List {
+    private var list: some View {
+        List {
             Section {
-                Picker("範圍", selection: $mode) {
-                    Text("本月").tag(0)
-                    Text("近三個月").tag(1)
-                    Text("固定扣款").tag(2)
-                }
-                .pickerStyle(.segmented)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: pickerPad, leading: 0, bottom: pickerPad, trailing: 0))
-                .id(SpendView.topID)
+                modePill
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                    .id(SpendView.topID)
             }
 
             if mode == 0 {
                 monthSections
-            } else if mode == 1 {
-                threeMonthSections
             } else {
-                FixedChargesView(snapshot: snapshot, proxy: proxy)
+                threeMonthSections
             }
         }
-        .listSectionSpacing(spacing)
-        .contentMargins(.top, topMargin, for: .scrollContent)
         .scrollContentBackground(.hidden)
-        .background(Theme.bg.ignoresSafeArea())
-        .onAppear {
-            if selectedMonth.isEmpty { selectedMonth = snapshot.thisMonth?.month ?? "" }
-        }
-        .onChange(of: jump) { (_: Int, _: Int) in
-            proxy.scrollTo(SpendView.topID, anchor: .top)
+    }
+
+    private func fixedPage(proxy: ScrollViewProxy) -> some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                modePill
+                    .padding(.horizontal, 16)
+                    .padding(.top, 2)
+                    .id(SpendView.topID)
+                FixedChargesView(snapshot: snapshot, proxy: proxy)
+            }
         }
     }
 
@@ -117,7 +125,7 @@ struct SpendView: View {
                             if item.necessary {
                                 Text("必要").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text2)
                                     .padding(.horizontal, 6).padding(.vertical, 1)
-                                    .overlay(Capsule().stroke(Theme.line.opacity(0.5), lineWidth: 1))
+                                    .overlay(Capsule().stroke(Theme.line, lineWidth: 1))
                             }
                             Spacer()
                             Text(Formats.money(item.amount)).monospacedDigit().foregroundStyle(Theme.text)

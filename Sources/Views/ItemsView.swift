@@ -214,7 +214,7 @@ struct ItemsView: View {
             .foregroundStyle(Theme.text)
             .fixedSize()
             .padding(.horizontal, 8).padding(.vertical, 2)
-            .overlay(Capsule().stroke(Theme.line.opacity(0.5), lineWidth: 1))
+            .overlay(Capsule().stroke(Theme.line, lineWidth: 1))
     }
 
     private func actionText(_ item: Snapshot.ActionItem) -> some View {

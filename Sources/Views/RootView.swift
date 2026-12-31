@@ -1,5 +1,5 @@
-// 角色：App 的骨架（v6）。底下四個分頁：首頁／支出／事項／設定。
-// 前三頁底部都有一顆大大的「記帳」按鈕（一步打開記帳畫面）；刪掉記帳後，按鈕上方會出現「復原」。
+// 角色：App 的骨架。四個分頁：首頁／支出／事項／設定。
+// 底部列是自畫的五欄（v14）：中間「記帳」膠囊一步打開記帳畫面；刪掉記帳後，底部列上方會出現「復原」。
 // 還沒選資料夾或讀不到快照時，各分頁改顯示「尚無資料」引導去設定（記帳仍可用，會先存在手機）。
 import SwiftUI
 
@@ -22,34 +22,42 @@ struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TabView(selection: $tab) {
-            page(title: "首頁", isHome: true) { (snap: Snapshot) -> AnyView in
-                AnyView(HomeView(snapshot: snap, entries: store.visibleEntries, isCovered: showAdd, isBusy: store.busy, store: store))
-            }
-            .tabItem { Label("首頁", systemImage: "house") }
-            .tag(AppTab.home)
+        // 底部列放在 TabView 外面：四頁（含自帶導覽的設定頁）都不會被它蓋住
+        VStack(spacing: 0) {
+            TabView(selection: $tab) {
+                page(title: "首頁", isHome: true) { (snap: Snapshot) -> AnyView in
+                    AnyView(HomeView(snapshot: snap, entries: store.visibleEntries, isCovered: showAdd, isBusy: store.busy, store: store))
+                }
+                .tabItem { Label("首頁", systemImage: "house") }
+                .tag(AppTab.home)
 
-            page(title: "支出") { (snap: Snapshot) -> AnyView in
-                AnyView(SpendView(snapshot: snap, mode: $spendMode, jump: spendJump))
-            }
-            .tabItem { Label("支出", systemImage: "chart.pie") }
-            .tag(AppTab.spend)
+                page(title: "支出") { (snap: Snapshot) -> AnyView in
+                    AnyView(SpendView(snapshot: snap, mode: $spendMode, jump: spendJump))
+                }
+                .tabItem { Label("支出", systemImage: "chart.pie") }
+                .tag(AppTab.spend)
 
-            page(title: "事項") { (snap: Snapshot) -> AnyView in
-                AnyView(ItemsView(snapshot: snap, openFixedCharges: {
-                    spendMode = 2
-                    spendJump += 1
-                    tab = .spend
-                }))
-            }
-            .tabItem { Label("事項", systemImage: "checklist") }
-            .tag(AppTab.items)
+                page(title: "事項") { (snap: Snapshot) -> AnyView in
+                    AnyView(ItemsView(snapshot: snap, openFixedCharges: {
+                        spendMode = 2
+                        spendJump += 1
+                        tab = .spend
+                    }))
+                }
+                .tabItem { Label("事項", systemImage: "checklist") }
+                .tag(AppTab.items)
 
-            SettingsView(store: store)
-                .tabItem { Label("設定", systemImage: "gearshape") }
-                .tag(AppTab.settings)
+                SettingsView(store: store)
+                    .toolbar(.hidden, for: .tabBar)
+                    .tabItem { Label("設定", systemImage: "gearshape") }
+                    .tag(AppTab.settings)
+            }
+            bottomBar
         }
+        .background(Theme.bg.ignoresSafeArea())
         .tint(Theme.accent)
+        // App 只做深色：系統元件（清單、導覽列、面板）也一起固定
+        .preferredColorScheme(.dark)
         .sheet(isPresented: $showAdd) {
             AddEntryView(store: store)
                 .presentationDetents([.large])
@@ -94,7 +102,7 @@ struct RootView: View {
         EmptyStateView(kind: emptyKind, openSettings: { tab = .settings }, retry: { store.reload() })
     }
 
-    /// 每個分頁共用的外框：導覽列＋空狀態處理＋下拉重新讀取＋底部「記帳」
+    /// 每個分頁共用的外框：導覽列＋空狀態處理＋下拉重新讀取
     /// 已有資料再重新讀取時，大數字不閃爍，改顯示小轉圈（首頁畫在自己的標題列，其他頁在導覽列）
     /// isHome：首頁不用導覽列，有資料時由 HomeView 自畫標題列，空狀態與讀取中畫面用同一個
     private func page(title: String, isHome: Bool = false, content: @escaping (Snapshot) -> AnyView) -> some View {
@@ -123,14 +131,12 @@ struct RootView: View {
                     }
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                bottomBar
-            }
+            .toolbar(.hidden, for: .tabBar)
         }
     }
 
     private var bottomBar: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 0) {
             if let removed = store.lastRemoved {
                 HStack {
                     Text("已刪除 " + Formats.money(removed.amount))
@@ -145,23 +151,81 @@ struct RootView: View {
                 }
                 .padding(.horizontal, 16)
                 .background(Theme.card, in: Capsule())
-                .overlay(Capsule().stroke(Theme.line.opacity(0.18), lineWidth: 1))
+                .overlay(Capsule().stroke(Theme.line, lineWidth: 1))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            Button(action: { showAdd = true }) {
-                Label("記帳", systemImage: "plus")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(Theme.onAccent)
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .background(Theme.accent, in: Capsule())
-            }
-            .buttonStyle(PressableStyle())
-            .accessibilityHint("開啟記帳畫面，僅需輸入金額")
+            dock
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .padding(.bottom, 6)
-        .background(.bar)
         .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: store.lastRemoved?.id)
+    }
+
+    private var dock: some View {
+        HStack(alignment: .top, spacing: 0) {
+            tabButton(.home, title: "首頁", icon: "house")
+            tabButton(.spend, title: "支出", icon: "chart.bar")
+            addButton
+            tabButton(.items, title: "事項", icon: "list.bullet")
+            tabButton(.settings, title: "設定", icon: "slider.horizontal.3")
+        }
+        .padding(.top, 10)
+        .padding(.bottom, 2)
+        .background(Theme.dock.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Theme.line).frame(height: 1)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// 字級固定（跟系統分頁列一樣不放大），長按由大型內容檢視器放大
+    private func tabButton(_ target: AppTab, title: String, icon: String) -> some View {
+        let selected: Bool = tab == target
+        return Button(action: { tab = target }) {
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 20, weight: .medium))
+                    .frame(height: 23)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(selected ? Theme.accent : Theme.text2)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer {
+            Label(title, systemImage: icon)
+        }
+    }
+
+    private var addButton: some View {
+        Button(action: { showAdd = true }) {
+            HStack(spacing: 4) {
+                Image(systemName: "plus")
+                    .font(.system(size: 16, weight: .bold))
+                    .accessibilityHidden(true)
+                Text("記帳")
+                    .font(.system(size: 15, weight: .bold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Theme.onAccent)
+            .padding(.leading, 10)
+            .padding(.trailing, 12)
+            .frame(height: 46)
+            .background(Theme.accent, in: Capsule())
+            // 外圈 4pt 淡藍
+            .padding(4)
+            .background(Theme.accent.opacity(0.16), in: Capsule())
+            .frame(minWidth: 88)
+        }
+        .buttonStyle(PressableStyle(scale: 0.95))
+        .accessibilityHint("開啟記帳畫面，僅需輸入金額")
+        .accessibilityShowsLargeContentViewer {
+            Label("記帳", systemImage: "plus")
+        }
     }
 }
