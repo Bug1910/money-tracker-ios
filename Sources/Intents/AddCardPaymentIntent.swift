@@ -30,7 +30,7 @@ struct AddCardPaymentIntent: AppIntent {
     }
 
     @MainActor
-    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let parsed: CardPayment.Amount? = CardPayment.parseAmount(amountText)
         var value: Int = 0
         var note: String = "金額待補"
@@ -65,7 +65,9 @@ struct AddCardPaymentIntent: AppIntent {
         } else {
             text = "已記錄 " + Formats.money(Double(value))
         }
-        return .result(value: text, dialog: "\(text)")
+        // 不跳對話框：實機上每跑一次都會停在「完成」等人按，刷卡當下不該被打斷。
+        // 結果文字照樣回傳，捷徑要顯示可以自己接「顯示通知」。
+        return .result(value: text)
     }
 }
 
