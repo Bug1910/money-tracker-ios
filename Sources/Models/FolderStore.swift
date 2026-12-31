@@ -54,6 +54,9 @@ struct Source {
 }
 
 final class FolderStore: ObservableObject {
+    /// 畫面與捷徑動作共用同一份：佇列只有一個主人，App 開著時捷徑記的帳畫面也會跟著更新。只在主執行緒使用
+    static let shared = FolderStore()
+
     /// 資料夾模式＝資料夾名稱；檔案模式＝資料檔檔名。nil ＝還沒選
     @Published var folderName: String?
     /// true ＝檔案模式（資料檔與記帳檔各選一次）
@@ -81,14 +84,23 @@ final class FolderStore: ObservableObject {
     /// 所有讀寫資料夾的動作都排這條序列佇列，避免同時改同一個檔
     private let ioQueue = DispatchQueue(label: "app.folder.io", qos: .userInitiated)
     private var flushing = false
+    /// 等補寫結束的人（捷徑動作要等寫完才能回報，不然系統可能中途暫停 App）
+    private var flushWaiters: [() -> Void] = []
+    private let lastCardPaymentKey = "lastCardPayment"
 
     init() {
+        restoreSource()
+        pending = FolderStore.loadPending()
+    }
+
+    /// 把上次選的資料來源接回來。捷徑動作在背景建立這份時，雲端硬碟可能還沒就緒，
+    /// 所以畫面出現時若還是空的要再試一次
+    func restoreSource() {
         if let src = try? resolveSource() {
             folderName = src.label
             fileMode = src.isFile
             entriesFileName = src.isFile ? src.entriesURL?.lastPathComponent : nil
         }
-        pending = FolderStore.loadPending()
     }
 
     /// 畫面用的記帳清單：entries.json ＋ 還在佇列裡的（佇列裡已被寫進檔案的不重複算）
@@ -280,18 +292,105 @@ final class FolderStore: ObservableObject {
         return entry
     }
 
+    enum CardPaymentResult {
+        case added
+        /// 90 秒內已有相同紀錄，沒有新增
+        case duplicate
+        /// 本機佇列寫不進去，沒有記到
+        case failed
+    }
+
+    /// 感應付款記一筆：先進本機佇列
+    func recordCardPayment(amount: Int, merchant: String, place: String, card: String, note: String, now: Date = Date()) -> CardPaymentResult {
+        // 退款是負數、外幣的原文在 note，都要算進鍵裡，才不會把不同的交易當成重複
+        let key: String = String(amount) + "|" + merchant + "|" + note
+        // 金額解析不到時兩筆不同的消費會長得一樣，不做重複判斷
+        let comparable: Bool = amount != 0 || note.hasPrefix(CardPayment.foreignPrefix)
+        if comparable && isRecentCardPayment(key: key, amount: amount, merchant: merchant, note: note, now: now) {
+            AppLog.write("感應付款重複，未新增")
+            return .duplicate
+        }
+        let entry = Entry(
+            id: UUID().uuidString,
+            amount: Double(amount),
+            necessary: false,
+            date: Formats.dayString(now),
+            createdAt: Formats.stampString(now),
+            matched: false,
+            category: "",
+            note: note,
+            merchant: merchant,
+            place: place,
+            card: card,
+            source: Entry.applePaySource
+        )
+        pending.append(entry)
+        if !FolderStore.savePending(pending) {
+            pending.removeLast()
+            return .failed
+        }
+        UserDefaults.standard.set(["key": key, "at": now.timeIntervalSince1970] as [String: Any], forKey: lastCardPaymentKey)
+        AppLog.write("感應付款暫存 待寫入 " + String(pending.count) + " 筆")
+        return .added
+    }
+
+    /// 背景啟動時 entries 還沒讀進來、佇列也可能已清空，所以另外記住上一筆
+    private func isRecentCardPayment(key: String, amount: Int, merchant: String, note: String, now: Date) -> Bool {
+        if let last = UserDefaults.standard.dictionary(forKey: lastCardPaymentKey),
+           last["key"] as? String == key,
+           let at = last["at"] as? Double,
+           abs(now.timeIntervalSince1970 - at) < 90 {
+            return true
+        }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime]
+        return visibleEntries.contains { (e: Entry) -> Bool in
+            guard e.isApplePay, e.amount == Double(amount), e.merchant == merchant, e.note == note,
+                  let at = parser.date(from: e.createdAt) else { return false }
+            return abs(now.timeIntervalSince(at)) < 90
+        }
+    }
+
+    /// 補寫佇列並等到結束；雲端硬碟卡住時最多等 timeout 秒，帳仍在佇列裡
+    @MainActor
+    func flushAndWait(timeout: TimeInterval) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            var waiting: CheckedContinuation<Void, Never>? = continuation
+            let resume: () -> Void = {
+                waiting?.resume()
+                waiting = nil
+            }
+            flushWaiters.append(resume)
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { resume() }
+            flushPending()
+        }
+    }
+
+    private func finishFlush() {
+        let waiters: [() -> Void] = flushWaiters
+        flushWaiters = []
+        for waiter in waiters { waiter() }
+    }
+
     /// 把佇列裡的記帳寫進 entries.json；失敗就留著，下次再試
     func flushPending() {
-        if pending.isEmpty || flushing { return }
+        // 正在寫：等的人由那一次結束時叫醒
+        if flushing { return }
+        if pending.isEmpty {
+            finishFlush()
+            return
+        }
         let src: Source
         do {
             src = try resolveSource()
         } catch {
             notice = "尚未選擇資料來源，已暫存於本機。選擇資料來源後自動同步。"
+            finishFlush()
             return
         }
         guard let url = src.entriesURL else {
             notice = "尚未選擇記帳檔，已暫存於本機。選擇記帳檔後自動同步。"
+            finishFlush()
             return
         }
         flushing = true
@@ -321,10 +420,15 @@ final class FolderStore: ObservableObject {
                         self.notice = nil
                     }
                     // 只有佇列裡出現這一批以外的新帳才馬上再跑；沒寫進去的那幾筆等下次，避免原地打轉
-                    if self.pending.contains(where: { (e: Entry) -> Bool in !batchIDs.contains(e.id) }) { self.flushPending() }
+                    if self.pending.contains(where: { (e: Entry) -> Bool in !batchIDs.contains(e.id) }) {
+                        self.flushPending()
+                    } else {
+                        self.finishFlush()
+                    }
                 case .failure(let error):
                     AppLog.writeError("記帳寫入", error)
                     self.notice = "記帳檔暫時無法寫入，已暫存於本機，稍後自動同步。"
+                    self.finishFlush()
                 }
             }
         }
@@ -513,9 +617,20 @@ final class FolderStore: ObservableObject {
     }
 
     static func loadPending() -> [Entry] {
-        guard let data = try? Data(contentsOf: pendingURL), !data.isEmpty,
-              let object = try? JSONSerialization.jsonObject(with: data, options: []),
-              let array = object as? [Any] else { return [] }
+        let url: URL = pendingURL
+        if !FileManager.default.fileExists(atPath: url.path) { return [] }
+        let array: [Any]
+        do {
+            let data = try Data(contentsOf: url)
+            if data.isEmpty { return [] }
+            let object = try JSONSerialization.jsonObject(with: data, options: [])
+            guard let parsed = object as? [Any] else { throw FolderError.notArray }
+            array = parsed
+        } catch {
+            AppLog.writeError("讀取待寫入資料", error)
+            keepBrokenPending(url)
+            return []
+        }
         var list: [Entry] = []
         for item in array {
             if let entry = Entry.fromJSON(item) { list.append(entry) }
@@ -523,15 +638,30 @@ final class FolderStore: ObservableObject {
         return list
     }
 
-    static func savePending(_ list: [Entry]) {
+    /// 讀不懂的佇列檔改名留著，下一次存檔才不會把它蓋掉
+    private static func keepBrokenPending(_ url: URL) {
+        let name: String = "pending_entries.broken-" + String(Int(Date().timeIntervalSince1970)) + ".json"
+        do {
+            try FileManager.default.moveItem(at: url, to: url.deletingLastPathComponent().appendingPathComponent(name))
+        } catch {
+            AppLog.writeError("保留待寫入資料", error)
+        }
+    }
+
+    /// 回傳 false＝沒寫進手機
+    @discardableResult
+    static func savePending(_ list: [Entry]) -> Bool {
         let url: URL = pendingURL
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: nil)
             let array: [Any] = list.map { (e: Entry) -> Any in e.toJSON() }
             let data = try JSONSerialization.data(withJSONObject: array, options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: url, options: [])
+            // 本機檔用原子寫入：背景執行中途被系統結束時，舊內容仍完整
+            try data.write(to: url, options: [.atomic])
+            return true
         } catch {
             AppLog.writeError("儲存待寫入資料", error)
+            return false
         }
     }
 

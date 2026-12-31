@@ -12,6 +12,31 @@ struct Entry: Identifiable {
     let matched: Bool
     let category: String
     let note: String
+    /// 以下四欄只有感應付款（捷徑動作）會填；空字串＝沒有，不寫進檔案
+    var merchant: String = ""
+    var place: String = ""
+    var card: String = ""
+    /// "applepay"＝捷徑動作記的；手動記帳是空字串
+    var source: String = ""
+
+    static let applePaySource: String = "applepay"
+    var isApplePay: Bool { return source == Entry.applePaySource }
+
+    /// 清單副標："地點・卡片"，金額 0 或負數另外註明；都沒有是 nil
+    var detailLine: String? {
+        var parts: [String] = [place, card].filter { (text: String) -> Bool in !text.isEmpty }
+        // 外幣的備註帶著原始金額，直接顯示
+        if amount == 0 { parts.append(note.hasPrefix(CardPayment.foreignPrefix) ? note : "金額待補") }
+        if amount < 0 { parts.append("退款") }
+        return parts.isEmpty ? nil : parts.joined(separator: "・")
+    }
+
+    /// 清單標題：店家，沒有才用分類，再沒有是「手機記帳」
+    var title: String {
+        if !merchant.isEmpty { return merchant }
+        let name: String = Formats.category(category)
+        return name == "未分類" ? "手機記帳" : name
+    }
 
     /// 轉成寫進 entries.json 的字典
     func toJSON() -> [String: Any] {
@@ -27,6 +52,10 @@ struct Entry: Identifiable {
         ]
         if !category.isEmpty { dict["category"] = category }
         if !note.isEmpty { dict["note"] = note }
+        if !merchant.isEmpty { dict["merchant"] = merchant }
+        if !place.isEmpty { dict["place"] = place }
+        if !card.isEmpty { dict["card"] = card }
+        if !source.isEmpty { dict["source"] = source }
         return dict
     }
 
@@ -42,7 +71,11 @@ struct Entry: Identifiable {
             createdAt: (dict["created_at"] as? String) ?? "",
             matched: (dict["matched"] as? Bool) ?? false,
             category: (dict["category"] as? String) ?? "",
-            note: (dict["note"] as? String) ?? ""
+            note: (dict["note"] as? String) ?? "",
+            merchant: (dict["merchant"] as? String) ?? "",
+            place: (dict["place"] as? String) ?? "",
+            card: (dict["card"] as? String) ?? "",
+            source: (dict["source"] as? String) ?? ""
         )
     }
 }

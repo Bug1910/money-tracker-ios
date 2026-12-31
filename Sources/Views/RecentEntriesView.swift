@@ -24,7 +24,8 @@ enum RecentEntries {
 
     static func total(_ entries: [Entry]) -> Double {
         var sum: Double = 0
-        for entry in entries { sum += entry.amount }
+        // 退款不計，跟「今日花費」同一個口徑
+        for entry in entries where entry.amount > 0 { sum += entry.amount }
         return sum
     }
 
@@ -48,6 +49,7 @@ struct RecentEntriesSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// 先前紀錄只列最近這麼多筆：記帳檔會一直累積，舊帳在這裡沒有用途
     private static let earlierLimit: Int = 30
@@ -187,30 +189,51 @@ struct RecentEntriesSheet: View {
     }
 
     private func entryRow(_ entry: Entry, isToday: Bool) -> some View {
-        let name: String = Formats.category(entry.category)
-        let detail: String = whenText(entry, isToday: isToday) + "　" + statusText(entry)
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                rowLabels(name: name, detail: detail)
-                Spacer(minLength: 0)
-                rowAmount(entry.amount)
+        return Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    rowLabels(entry, isToday: isToday)
+                    rowAmount(entry.amount)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(spacing: 12) {
+                    rowLabels(entry, isToday: isToday)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    rowAmount(entry.amount)
+                        .layoutPriority(1)
+                }
             }
-            VStack(alignment: .leading, spacing: 4) {
-                rowLabels(name: name, detail: detail)
-                rowAmount(entry.amount)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(minHeight: 44)
         .accessibilityElement(children: .combine)
     }
 
-    private func rowLabels(name: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(name).foregroundStyle(Theme.text)
+    /// 店家與地址不限行數，才不會被截掉
+    private func rowLabels(_ entry: Entry, isToday: Bool) -> some View {
+        let detail: String = whenText(entry, isToday: isToday) + "　" + statusText(entry)
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(entry.title)
+                .foregroundStyle(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if let text = entry.detailLine {
+                Text(text)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text(detail)
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(Theme.text2)
+                .fixedSize(horizontal: false, vertical: true)
+            if entry.isApplePay {
+                Text("感應付款")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Theme.accent.opacity(0.16), in: Capsule())
+            }
         }
     }
 

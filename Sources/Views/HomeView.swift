@@ -767,7 +767,7 @@ private struct HomeTodayRow: View {
         if todayEntries.count > 1 { text += "，合計 " + Formats.money(RecentEntries.total(todayEntries)) + " 元" }
         text += "，最新"
         if let time = RecentEntries.clock(latest.createdAt) { text += " " + time }
-        if !latest.category.isEmpty && latest.category != "(未分類)" { text += " " + latest.category }
+        if latest.title != "手機記帳" { text += " " + latest.title }
         text += "，" + Formats.money(latest.amount) + " 元"
         return text
     }

@@ -11,7 +11,7 @@ enum AppTab: Hashable {
 }
 
 struct RootView: View {
-    @StateObject private var store = FolderStore()
+    @StateObject private var store = FolderStore.shared
     @State private var showAdd = false
     @State private var tab: AppTab = .home
     /// 支出頁上方切換停在哪一個（2＝固定扣款）
@@ -62,6 +62,7 @@ struct RootView: View {
         // 要放在 sheet 外層，記帳面板的「取消」等系統按鈕才會吃到主色
         .tint(Theme.accent)
         .onAppear {
+            if store.folderName == nil { store.restoreSource() }
             if store.folderName != nil && store.snapshot == nil {
                 store.reload()
             }
@@ -70,6 +71,7 @@ struct RootView: View {
         .onChange(of: scenePhase) { (_: ScenePhase, newPhase: ScenePhase) in
             // 回到前景：補寫佇列；資料超過一分鐘沒讀就重讀
             if newPhase == .active {
+                if store.folderName == nil { store.restoreSource() }
                 store.flushPending()
                 if store.folderName != nil && !store.busy {
                     if let at = store.readAt {
