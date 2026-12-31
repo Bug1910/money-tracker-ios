@@ -240,7 +240,7 @@ struct AddEntryView: View {
         .accessibilityHint(AddEntryView.necessaryHelp)
     }
 
-    private static let necessaryHelp: String = "僅作標記，金額仍計入預算"
+    private static let necessaryHelp: String = "僅供標記，金額照常計入"
 
     /// 「必要支出」開啟時的一行說明。位置一直留著、只切換顯示，按鈕與數字鍵才不會跳動；矮螢幕放不下，不顯示
     private var necessaryNote: some View {
@@ -496,7 +496,7 @@ struct AddEntryView: View {
         .buttonStyle(PressableStyle())
         .disabled(amountValue == nil || savedAmount != nil)
         .accessibilityLabel("儲存")
-        .accessibilityHint(amountValue == nil ? "請先輸入金額" : "儲存本筆記帳")
+        .accessibilityHint(amountValue == nil ? "尚未輸入金額" : "儲存本筆記帳")
     }
 
     private func save() {

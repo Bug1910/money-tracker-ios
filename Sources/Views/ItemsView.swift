@@ -47,7 +47,7 @@ struct ItemsView: View {
                 Section {
                     VStack(spacing: 8) {
                         Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(Theme.accent)
-                        Text("目前無事項").font(.headline).foregroundStyle(Theme.text)
+                        Text("尚無事項").font(.headline).foregroundStyle(Theme.text)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
@@ -96,7 +96,7 @@ struct ItemsView: View {
                 } header: {
                     Text("待確認")
                 } footer: {
-                    Text("分類或用途待補，電腦端整理時確認")
+                    Text("分類與用途待電腦端確認")
                 }
                 .listRowBackground(Theme.card)
             }
@@ -141,7 +141,7 @@ struct ItemsView: View {
                 } header: {
                     Text("帳戶更新")
                 } footer: {
-                    Text("時鐘圖示表示該帳戶資料需要更新")
+                    Text("時鐘圖示：帳戶資料待更新")
                 }
                 .listRowBackground(Theme.card)
             }
@@ -157,7 +157,7 @@ struct ItemsView: View {
         for charge in snapshot.fixedCharges where charge.mismatchLabel != nil {
             mismatch += 1
         }
-        let title: String = mismatch > 0 ? "\(mismatch) 項與扣款紀錄不符" : "目前無不符項目"
+        let title: String = mismatch > 0 ? "扣款不符 \(mismatch) 項" : "無不符項目"
         let detail: String = "共 \(snapshot.fixedCharges.count) 項（含訂閱）"
         return Button(action: openFixedCharges) {
             HStack(spacing: 8) {
@@ -182,7 +182,7 @@ struct ItemsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
-        .accessibilityHint("開啟支出頁的固定扣款清單")
+        .accessibilityHint("開啟固定扣款清單")
     }
 
     /// 輔助字級時改上下排：標籤、標題、金額左右擠在一起會一字一行

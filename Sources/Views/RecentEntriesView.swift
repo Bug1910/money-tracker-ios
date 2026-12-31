@@ -131,7 +131,7 @@ struct RecentEntriesSheet: View {
             Section {
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("左滑可刪除")
+                    Text("左滑刪除")
                     // 刪除失敗時那一筆會自己回到清單，要在這裡交代原因
                     if let text = store.notice { Text(text) }
                 }

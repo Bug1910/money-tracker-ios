@@ -28,7 +28,7 @@ struct SettingsView: View {
     }
 
     private var pendingFootnote: String {
-        if !store.pending.isEmpty { return "已暫存於本機，可寫入時自動同步" }
+        if !store.pending.isEmpty { return "暫存於本機，待自動同步" }
         if store.folderName == nil { return "尚未選擇資料來源" }
         if store.fileMode && store.entriesFileName == nil { return "尚未選擇記帳檔" }
         return "記帳皆已同步"
@@ -70,7 +70,7 @@ struct SettingsView: View {
                 } header: {
                     Text("資料來源")
                 } footer: {
-                    Text("雲端硬碟無法選取資料夾時，改為分別選取資料檔 snapshot.json 與記帳檔 entries.json")
+                    Text("雲端硬碟資料夾無法選擇時，分別選擇資料檔 snapshot.json 與記帳檔 entries.json")
                 }
                 .listRowBackground(Theme.card)
 
@@ -83,7 +83,7 @@ struct SettingsView: View {
                 } header: {
                     Text("資料")
                 } footer: {
-                    Text("資料由電腦端定時更新；首頁下拉可重新讀取")
+                    Text("電腦端定時更新；首頁下拉重新讀取")
                 }
                 .listRowBackground(Theme.card)
 

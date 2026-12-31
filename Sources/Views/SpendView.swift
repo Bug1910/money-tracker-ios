@@ -94,7 +94,7 @@ struct SpendView: View {
     /// 對帳未通過：跟首頁一致，不顯示任何支出金額
     private var reconcileNotice: some View {
         Section {
-            Text("對帳未通過，金額暫不顯示")
+            Text("對帳未通過・金額暫不顯示")
                 .foregroundStyle(Theme.text2)
                 .frame(minHeight: 44)
         }

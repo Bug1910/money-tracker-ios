@@ -638,7 +638,7 @@ private struct HomePairRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle(scale: 0.97))
-        .accessibilityLabel("互換今日已花與發薪前可使用")
+        .accessibilityLabel("切換今日花費與發薪前可使用")
         .accessibilityValue(slot.spoken)
     }
 
@@ -672,14 +672,14 @@ private struct HomePairRow: View {
     }
 
     private var todaySlot: HomeSlot {
-        let label: String = "今日已花"
+        let label: String = "今日花費"
         var spoken: String = label + "尚無資料"
         if let value = spentToday { spoken = label + " " + Formats.money(value) + " 元" }
         // 快照不是今天時，數字只有手機記帳，要交代銀行資料到哪天
         var detail: String? = nil
         if !isSnapshotToday {
             var text: String = "資料日期不明"
-            if let date = dataDate { text = "銀行資料至 " + date }
+            if let date = dataDate { text = "資料日期 " + date }
             detail = text
             spoken += "，" + text
         }
@@ -844,9 +844,11 @@ private struct HomeSavingsSection: View {
     /// 存放銀行接在金額後面；一行放不下就換行
     private func savedRow(_ actual: Double, banks: [String]) -> some View {
         let amount = HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("已存")
+            Text("累計儲蓄")
                 .font(.system(size: savedLabelSize, weight: .bold))
                 .foregroundStyle(Theme.save)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
             NumberText(value: actual, font: .mtNumber(size: savedSize), color: Theme.save)
         }
         let place: Text? = banks.isEmpty ? nil : Text("存於" + banks.joined(separator: "、"))
@@ -887,8 +889,8 @@ private struct HomeSavingsSection: View {
                 .minimumScaleFactor(0.5)
         } else {
             let need: Text = Text(Formats.money(step.need)).font(.mtNumber(size: lineNumberSize))
-            let first: Text = Text("再存 ") + need + Text("，")
-            let second: Text = Text("達成 ") + reach
+            let first: Text = Text("下一階段 ") + reach + Text("，")
+            let second: Text = Text("尚差 ") + need
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 0) {
                     first.lineLimit(1)
@@ -927,17 +929,17 @@ private struct HomeSavingsSection: View {
             if (next.label ?? "").isEmpty && next.target != nil { text += " 元" }
             parts.append(text)
             if let actual = next.actual {
-                parts.append("已存 " + Formats.money(actual) + " 元")
+                parts.append("累計儲蓄 " + Formats.money(actual) + " 元")
                 if !next.banks.isEmpty { parts.append("存於" + next.banks.joined(separator: "、")) }
                 if let step = HomeCalc.milestone(saved: actual, target: next.target) {
                     if actual == 0 {
                         parts.append("下一階段 " + Formats.money(step.goal) + " 元")
                     } else {
-                        parts.append("再存 " + Formats.money(step.need) + " 元，達成 " + Formats.money(step.goal) + " 元")
+                        parts.append("下一階段 " + Formats.money(step.goal) + " 元，尚差 " + Formats.money(step.need) + " 元")
                     }
                 }
             }
-            if let remaining = next.remaining { parts.append("尚差 " + Formats.money(remaining) + " 元") }
+            if let remaining = next.remaining { parts.append("目標尚差 " + Formats.money(remaining) + " 元") }
             if let pct = next.pct { parts.append("進度 " + String(format: "%.1f%%", pct)) }
         }
         return parts.joined(separator: "，")

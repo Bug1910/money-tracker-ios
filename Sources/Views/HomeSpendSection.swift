@@ -1,5 +1,6 @@
 // 角色：首頁「支出分析」。右側文字頁籤「單日｜單週｜單月」，一次只顯示一種內容。
 // 每日數字由 BudgetCalc.swift 的 SpendSeries 算好，單月類別沿用 HomeCalc.spendBuckets；這裡只排版。
+// 單週的某一天可點，跳到單日並列出當日明細。
 // 版面原則：放不下就換行或改直排，不擠、不裁；對帳未通過時三個檔位都不顯示金額。
 import SwiftUI
 
@@ -22,6 +23,8 @@ struct HomeSpendSection: View {
     @AppStorage("homeSpendRange") private var range: Int = 1
     /// 單日往回幾天；0 是今天
     @State private var dayBack: Int = 0
+    /// 當日明細超過上限時是否全部列出；換日後收回
+    @State private var showsAllItems: Bool = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 18
@@ -33,6 +36,7 @@ struct HomeSpendSection: View {
     @ScaledMetric(relativeTo: .headline) private var rowSize: CGFloat = 16
     @ScaledMetric(relativeTo: .title3) private var rowAmountSize: CGFloat = 20
     @ScaledMetric(relativeTo: .caption) private var barValueSize: CGFloat = 12
+    @ScaledMetric(relativeTo: .footnote) private var timeWidth: CGFloat = 42
 
     private var current: Int {
         return min(max(range, 0), 2)
@@ -53,6 +57,7 @@ struct HomeSpendSection: View {
             .animation(reduceMotion ? nil : Animation.easeInOut(duration: 0.19), value: current)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: dayBack) { (_: Int, _: Int) in showsAllItems = false }
     }
 
     // MARK: - 標題與頁籤
@@ -209,6 +214,139 @@ struct HomeSpendSection: View {
         .frame(maxWidth: .infinity)
         .padding(.top, 6)
         .accessibilityElement(children: .combine)
+
+        detailBlock(series.detail(on: figures.date))
+    }
+
+    // MARK: - 當日明細
+
+    private static let detailRowLimit: Int = 8
+
+    @ViewBuilder
+    private func detailBlock(_ detail: DayDetail) -> some View {
+        if detail.count == 0 {
+            note("尚無明細")
+                .frame(maxWidth: .infinity)
+                .padding(.top, 6)
+        } else {
+            let shown: DayDetail = showsAllItems ? detail : detail.prefix(HomeSpendSection.detailRowLimit)
+            let hasTime: Bool = detail.hasTime
+            VStack(alignment: .leading, spacing: 10) {
+                detailHeading("當日明細", size: rowSize, color: Theme.text)
+                ForEach(shown.living) { (row: DayDetailRow) in
+                    detailRow(row, hasTime: hasTime)
+                }
+                if !shown.fixed.isEmpty {
+                    detailHeading("固定支出", size: captionSize, color: Theme.text2)
+                        .padding(.top, 2)
+                    ForEach(shown.fixed) { (row: DayDetailRow) in
+                        detailRow(row, hasTime: hasTime)
+                    }
+                }
+                if shown.count < detail.count {
+                    Button(action: {
+                        withAnimation(reduceMotion ? nil : Animation.easeInOut(duration: 0.19)) { showsAllItems = true }
+                    }) {
+                        Text("全部 \(detail.count) 筆")
+                            .font(.system(size: captionSize, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.accent)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            // 一律用完整高度：展開後最後一列的金額曾被垂直壓縮而縮小字級
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.top, 6)
+        }
+    }
+
+    private func detailHeading(_ text: String, size: CGFloat, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: size, weight: .bold))
+            .foregroundStyle(color)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// 左時間、中店名與分類帳戶、右金額；大字級改直排
+    private func detailRow(_ row: DayDetailRow, hasTime: Bool) -> some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let time = row.time { detailTime(time) }
+                    detailLabels(row)
+                    detailAmount(row.amount)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if hasTime {
+                        // 沒時間的列留白，店名才對得齊
+                        detailTime(row.time ?? " ")
+                            .frame(width: timeWidth, alignment: .leading)
+                    }
+                    detailLabels(row)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    detailAmount(row.amount)
+                        .layoutPriority(1)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenRow(row))
+    }
+
+    private func detailTime(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: noteSize, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(Theme.text3)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+    }
+
+    private func detailLabels(_ row: DayDetailRow) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            // 店名不限行數：大字級窄畫面限兩行會被截掉
+            Text(row.title)
+                .font(.system(size: captionSize, weight: .semibold))
+                .foregroundStyle(Theme.text)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            if let text = row.subtitle {
+                note(text)
+            }
+        }
+    }
+
+    /// 退款寫「−N」並用次要文字色
+    private func detailAmount(_ value: Double) -> some View {
+        let isRefund: Bool = value.rounded() < 0
+        return Text(isRefund ? "−" + Formats.money(-value) : Formats.money(value))
+            .font(.mtNumber(size: rowSize, weight: .semibold))
+            .foregroundStyle(isRefund ? Theme.text2 : Theme.text)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+    }
+
+    private func spokenRow(_ row: DayDetailRow) -> String {
+        var parts: [String] = []
+        if let time = row.time { parts.append(time) }
+        parts.append(row.title)
+        if let category = row.category { parts.append(category) }
+        if let account = row.account { parts.append(account) }
+        if row.amount.rounded() < 0 {
+            parts.append("退款 " + Formats.money(-row.amount) + " 元")
+        } else {
+            parts.append(Formats.money(row.amount) + " 元")
+        }
+        return parts.joined(separator: "，")
     }
 
     private func stepButton(_ icon: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -265,7 +403,7 @@ struct HomeSpendSection: View {
             }
             .buttonStyle(PressableStyle())
             .accessibilityLabel(spokenFixed(week))
-            .accessibilityHint("開啟支出頁的固定扣款清單")
+            .accessibilityHint("開啟固定扣款清單")
         } else {
             fixedContent(week, showsChevron: false)
                 .accessibilityElement(children: .ignore)
@@ -360,12 +498,34 @@ struct HomeSpendSection: View {
 
     private func weekColumns(_ days: [SpendWeekDay]) -> some View {
         let largest: Double = largestAmount(days)
-        return HStack(alignment: .bottom, spacing: 3) {
+        // 每欄要有 44 點可點：欄距 0、長條區吃進左右邊距（最窄 320 寬的邊距是 16，不會出畫面）
+        return HStack(alignment: .bottom, spacing: 0) {
             ForEach(days) { (day: SpendWeekDay) in
                 weekColumn(day, largest: largest)
             }
         }
+        .padding(.horizontal, -10)
         .padding(.top, 4)
+    }
+
+    /// 未來日、沒有資料的日子不可點
+    @ViewBuilder
+    private func dayTarget<Content: View>(_ day: SpendWeekDay, content: Content) -> some View {
+        if day.amount != nil, let back = series.daysBack(to: day.key) {
+            Button(action: {
+                dayBack = back
+                range = 0
+            }) {
+                content.contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityLabel(spokenDay(day))
+            .accessibilityHint("檢視當日明細")
+        } else {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spokenDay(day))
+        }
     }
 
     private func weekColumn(_ day: SpendWeekDay, largest: Double) -> some View {
@@ -376,7 +536,7 @@ struct HomeSpendSection: View {
         let shape = UnevenRoundedRectangle(
             cornerRadii: RectangleCornerRadii(topLeading: 5, bottomLeading: 0, bottomTrailing: 0, topTrailing: 5)
         )
-        return VStack(spacing: 4) {
+        let column = VStack(spacing: 4) {
             VStack(spacing: 2) {
                 Spacer(minLength: 0)
                 if let amount = day.amount {
@@ -386,6 +546,8 @@ struct HomeSpendSection: View {
                         .foregroundStyle(Theme.text2)
                         .lineLimit(1)
                         .minimumScaleFactor(0.5)
+                        // 欄距是 0，相鄰的五位數金額靠這裡分開
+                        .padding(.horizontal, 1)
                 }
                 shape
                     .fill(day.isToday ? Theme.today : Theme.bar1)
@@ -399,8 +561,7 @@ struct HomeSpendSection: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenDay(day))
+        return dayTarget(day, content: column)
     }
 
     /// 大字級：七根直條放不下，改成一天一列
@@ -408,24 +569,26 @@ struct HomeSpendSection: View {
         let largest: Double = largestAmount(days)
         return VStack(alignment: .leading, spacing: 10) {
             ForEach(days) { (day: SpendWeekDay) in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("週" + HomeSpendSection.weekNames[day.id])
-                        .font(.system(size: rowSize, weight: .semibold))
-                        .foregroundStyle(day.isToday ? Theme.today : Theme.text2)
-                    if let amount = day.amount {
-                        Text(Formats.money(amount))
-                            .font(.mtNumber(size: rowAmountSize))
-                            .foregroundStyle(Theme.text)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.5)
-                        bar(ratio: largest > 0 ? amount / largest : 0, color: day.isToday ? Theme.today : Theme.bar1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(spokenDay(day))
+                dayTarget(day, content: weekRow(day, largest: largest))
             }
         }
+    }
+
+    private func weekRow(_ day: SpendWeekDay, largest: Double) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("週" + HomeSpendSection.weekNames[day.id])
+                .font(.system(size: rowSize, weight: .semibold))
+                .foregroundStyle(day.isToday ? Theme.today : Theme.text2)
+            if let amount = day.amount {
+                Text(Formats.money(amount))
+                    .font(.mtNumber(size: rowAmountSize))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                bar(ratio: largest > 0 ? amount / largest : 0, color: day.isToday ? Theme.today : Theme.bar1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func bar(ratio: Double, color: Color) -> some View {

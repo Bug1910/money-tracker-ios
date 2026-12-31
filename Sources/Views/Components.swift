@@ -214,7 +214,7 @@ struct EmptyStateView: View {
             case .notFound:
                 Image(systemName: "doc.questionmark").font(.largeTitle)
                 Text("找不到資料檔").font(.headline)
-                Text("請確認資料來源正確，且電腦端已產生資料檔")
+                Text("請確認資料來源與電腦端資料檔")
                     .font(.subheadline)
                     .foregroundStyle(Theme.text)
                 HStack {

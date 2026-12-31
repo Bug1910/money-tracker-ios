@@ -139,7 +139,7 @@ struct FixedChargesView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(PressableStyle(scale: 0.98))
-            .accessibilityHint("展開第一筆有差異的項目")
+            .accessibilityHint("展開首筆不符項目")
 
             ForEach(mismatched) { (charge: Snapshot.FixedCharge) in
                 VStack(alignment: .leading, spacing: 0) {
@@ -159,7 +159,7 @@ struct FixedChargesView: View {
     }
 
     private var differenceHeader: some View {
-        let title: String = "有差異 \(mismatched.count) 項"
+        let title: String = "不符 \(mismatched.count) 項"
         let total: Double = differenceTotal
         let totalText: String = (total < 0 ? "合計少扣 " : "合計多扣 ") + Formats.money(abs(total))
         return ViewThatFits(in: .horizontal) {
@@ -219,7 +219,7 @@ struct FixedChargesView: View {
             DiffTag(difference: difference)
         } else {
             // 沒有金額差：只有日期不同，或是未設定／尚無紀錄
-            let text: String = charge.hasDateDifference ? "日期不同" : (charge.mismatchLabel ?? "")
+            let text: String = charge.hasDateDifference ? "日期不符" : (charge.mismatchLabel ?? "")
             Text(text)
                 .modifier(MetricFont(size: 15, weight: .heavy))
                 .foregroundStyle(Theme.onDiff)
@@ -265,7 +265,7 @@ struct FixedChargesView: View {
             detailLine("設定扣款日", [settingDayText(charge)])
             detailLine("實際扣款日", [actual])
             if !charge.diffs.isEmpty {
-                detailLine("差異說明", charge.diffs)
+                detailLine("不符說明", charge.diffs)
             }
             // 年繳不在每月合計裡，不能寫這一句
             if !charge.isYearly {
@@ -439,7 +439,7 @@ struct FixedChargesView: View {
     @ViewBuilder
     private var checkedNote: some View {
         if !snapshot.fixedChargesCheckedAt.isEmpty {
-            label("更新於 " + dayText(snapshot.fixedChargesCheckedAt), size: 13, weight: .medium, color: Theme.text3)
+            label("核對日期 " + dayText(snapshot.fixedChargesCheckedAt), size: 13, weight: .medium, color: Theme.text3)
                 .padding(.horizontal, 20)
                 .padding(.top, 10)
                 .padding(.bottom, 16)
@@ -642,7 +642,7 @@ struct FixedChargesView: View {
     /// 電腦端判定日期不符才寫；算不出來就是空字串
     private func offsetText(_ charge: Snapshot.FixedCharge) -> String {
         guard charge.hasDateDifference, let found = schedule(charge), found.offset != 0 else { return "" }
-        return found.offset > 0 ? "日期晚 \(found.offset) 日" : "日期早 \(-found.offset) 日"
+        return found.offset > 0 ? "延後 \(found.offset) 日" : "提前 \(-found.offset) 日"
     }
 
     private func settingDayText(_ charge: Snapshot.FixedCharge) -> String {

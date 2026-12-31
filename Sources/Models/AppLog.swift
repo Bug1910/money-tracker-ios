@@ -79,19 +79,19 @@ enum AppLog {
             switch code {
             case 0: return "尚未選擇資料來源"
             case 1: return "記帳檔格式錯誤"
-            case 2: return "請選取 entries.json"
-            case 3: return "請選取 snapshot.json"
+            case 2: return "請選擇 entries.json"
+            case 3: return "請選擇 snapshot.json"
             case 4: return "找不到記帳檔或尚未下載完成"
             default: break
             }
         }
         if domain == "NSFileProviderErrorDomain" {
-            return "無法讀取雲端檔案，請確認雲端硬碟已登入正確帳號"
+            return "雲端檔案讀取失敗，請確認雲端硬碟登入帳號"
         }
         if domain == NSCocoaErrorDomain {
             switch code {
-            case 4, 260: return "找不到檔案，請重新選取"
-            case 257, 513: return "沒有檔案存取權限，請重新選取"
+            case 4, 260: return "找不到檔案，請重新選擇"
+            case 257, 513: return "無檔案存取權限，請重新選擇"
             case 3840, 4864, 4865: return "資料檔格式錯誤"
             default: break
             }

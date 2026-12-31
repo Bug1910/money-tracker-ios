@@ -231,7 +231,7 @@ struct RootView: View {
             .frame(minWidth: 88)
         }
         .buttonStyle(PressableStyle(scale: 0.95))
-        .accessibilityHint("開啟記帳畫面，僅需輸入金額")
+        .accessibilityHint("開啟記帳畫面")
         .accessibilityShowsLargeContentViewer {
             Label("記帳", systemImage: "plus")
         }

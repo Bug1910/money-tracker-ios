@@ -21,10 +21,10 @@ enum FolderError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noFolder: return "尚未選擇資料來源"
-        case .notArray: return "entries.json 格式錯誤（內容格式不符），未寫入"
-        case .wrongEntriesName: return "請選取名稱為 entries.json 的檔案"
-        case .wrongSnapshotName: return "請選取名稱為 snapshot.json 的檔案"
-        case .entriesMissing: return "記帳檔不存在或尚未下載完成，未寫入；請確認電腦端已建立 entries.json 後重新選取"
+        case .notArray: return "entries.json 格式錯誤，未寫入"
+        case .wrongEntriesName: return "請選擇 entries.json 檔案"
+        case .wrongSnapshotName: return "請選擇 snapshot.json 檔案"
+        case .entriesMissing: return "記帳檔不存在或未下載完成，未寫入。請確認電腦端已建立 entries.json 並重新選擇"
         }
     }
 }
@@ -244,7 +244,7 @@ final class FolderStore: ObservableObject {
             AppLog.write("讀取完成 記帳筆數 " + String(result.entries.count))
             self.showInfo("讀取完成")
             if let entriesError = result.entriesError {
-                AppLog.writeError("讀記帳檔", entriesError)
+                AppLog.writeError("讀取記帳檔", entriesError)
                 self.notice = "記帳檔暫時無法讀取，記帳將暫存於本機。"
             }
             self.flushPending()
@@ -316,7 +316,7 @@ final class FolderStore: ObservableObject {
                     self.entries = list
                     AppLog.write("記帳寫入完成 共 " + String(list.count) + " 筆")
                     if landed.count < batchIDs.count {
-                        self.notice = "部分記帳尚未同步，已暫存於本機，之後自動同步。"
+                        self.notice = "部分記帳尚未同步，已暫存於本機，稍後自動同步。"
                     } else {
                         self.notice = nil
                     }
@@ -324,7 +324,7 @@ final class FolderStore: ObservableObject {
                     if self.pending.contains(where: { (e: Entry) -> Bool in !batchIDs.contains(e.id) }) { self.flushPending() }
                 case .failure(let error):
                     AppLog.writeError("記帳寫入", error)
-                    self.notice = "記帳檔暫時無法寫入，已暫存於本機，之後自動同步。"
+                    self.notice = "記帳檔暫時無法寫入，已暫存於本機，稍後自動同步。"
                 }
             }
         }
@@ -343,7 +343,7 @@ final class FolderStore: ObservableObject {
         }
         let before: [Entry] = entries
         entries.removeAll(where: { (e: Entry) -> Bool in e.id == entry.id })
-        AppLog.write("刪除一筆記帳")
+        AppLog.write("刪除記帳 1 筆")
         guard let src = try? resolveSource(), let url = src.entriesURL else {
             // 這筆已經在記帳檔裡、但現在沒有可寫的位置：畫面放回去並說明，不要假裝刪掉了
             if before.contains(where: { (e: Entry) -> Bool in e.id == entry.id }) {
@@ -386,7 +386,7 @@ final class FolderStore: ObservableObject {
             pending.append(entry)
             FolderStore.savePending(pending)
         }
-        AppLog.write("復原一筆記帳")
+        AppLog.write("復原記帳 1 筆")
         flushPending()
     }
 

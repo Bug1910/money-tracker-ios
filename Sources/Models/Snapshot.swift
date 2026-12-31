@@ -14,6 +14,15 @@ private extension KeyedDecodingContainer {
     }
 }
 
+/// 陣列裡單筆解不開就留 nil，不讓整個陣列跟著失敗
+private struct Skippable<T: Decodable>: Decodable {
+    let value: T?
+
+    init(from decoder: Decoder) throws {
+        value = try? T(from: decoder)
+    }
+}
+
 struct Snapshot: Decodable {
     let generatedAt: String?
     /// "HH:mm"，配合 generatedAt 顯示頁尾「資料日期 MM/DD HH:mm」
@@ -270,8 +279,10 @@ struct Snapshot: Decodable {
         let living: Double?
         /// 固定扣款與分期；舊快照沒有
         let fixed: Double?
+        /// 當日明細；舊快照沒有就是空陣列，格式不對的那一筆略過
+        let items: [DayItem]
 
-        enum CodingKeys: String, CodingKey { case date, spending, living, fixed }
+        enum CodingKeys: String, CodingKey { case date, spending, living, fixed, items }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -279,6 +290,38 @@ struct Snapshot: Decodable {
             spending = c.lenient(Double.self, .spending)
             living = c.lenient(Double.self, .living)
             fixed = c.lenient(Double.self, .fixed)
+            let rows: [Skippable<DayItem>] = c.lenient([Skippable<DayItem>].self, .items) ?? []
+            items = rows.compactMap { (row: Skippable<DayItem>) -> DayItem? in row.value }
+        }
+    }
+
+    /// 當日明細的一筆。只有 amount 缺少或型別不對才整筆不收，少列一筆畫面看不出來；
+    /// title 缺了是空字串、kind 缺少或不認得當 living，其餘欄位缺了只是不顯示
+    struct DayItem: Decodable {
+        /// "HH:MM"；沒有時間是 nil
+        let time: String?
+        /// 店名原文
+        let title: String
+        /// 支出為正、退款為負
+        let amount: Double
+        let category: String?
+        /// "living" / "fixed"
+        let kind: String
+        /// 帳戶顯示名
+        let account: String?
+
+        var isFixed: Bool { kind == "fixed" }
+
+        enum CodingKeys: String, CodingKey { case time, title, amount, category, kind, account }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            amount = try c.decode(Double.self, forKey: .amount)
+            title = c.lenient(String.self, .title) ?? ""
+            kind = c.lenient(String.self, .kind) ?? "living"
+            time = c.lenient(String.self, .time)
+            category = c.lenient(String.self, .category)
+            account = c.lenient(String.self, .account)
         }
     }
 

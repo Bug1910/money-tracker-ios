@@ -337,7 +337,8 @@ enum SpendDates {
         let names: [String] = ["日", "一", "二", "三", "四", "五", "六"]
         let parts = calendar.dateComponents([.month, .day, .weekday], from: date)
         let index: Int = min(max((parts.weekday ?? 1) - 1, 0), 6)
-        return "\(parts.month ?? 0) 月 \(parts.day ?? 0) 日 週" + names[index]
+        // 不斷行空格與連字符：放不下時只在「日」與「週」之間換行
+        return "\(parts.month ?? 0)\u{00A0}月\u{00A0}\(parts.day ?? 0)\u{00A0}日 週\u{2060}" + names[index]
     }
 }
 
@@ -386,6 +387,95 @@ struct SpendDayFigures {
     let phoneOnly: Bool
 }
 
+/// 當日明細的一列
+struct DayDetailRow: Identifiable {
+    let id: String
+    /// "HH:mm"；沒有時間是 nil
+    let time: String?
+    let title: String
+    /// 支出為正、退款為負
+    let amount: Double
+    let category: String?
+    let account: String?
+
+    /// "分類・帳戶"；兩者都沒有是 nil
+    var subtitle: String? {
+        let parts: [String] = [category, account].compactMap { (text: String?) -> String? in text }
+        return parts.isEmpty ? nil : parts.joined(separator: "・")
+    }
+}
+
+/// 一天的明細：生活支出在前、固定支出在後，各自排好序
+struct DayDetail {
+    let living: [DayDetailRow]
+    let fixed: [DayDetailRow]
+
+    var count: Int { living.count + fixed.count }
+
+    /// 整天都沒有時間時，畫面不留時間欄
+    var hasTime: Bool {
+        return (living + fixed).contains { (row: DayDetailRow) -> Bool in row.time != nil }
+    }
+
+    /// 只取前 limit 筆（先生活支出、再固定支出）
+    func prefix(_ limit: Int) -> DayDetail {
+        let first: [DayDetailRow] = Array(living.prefix(max(0, limit)))
+        let second: [DayDetailRow] = Array(fixed.prefix(max(0, limit - first.count)))
+        return DayDetail(living: first, fixed: second)
+    }
+
+    /// items＝快照那天的明細；phone＝要併入的手機未配對記帳（呼叫端只在今天傳）
+    static func make(items: [Snapshot.DayItem], phone: [Entry]) -> DayDetail {
+        var living: [DayDetailRow] = []
+        var fixed: [DayDetailRow] = []
+        for (index, item) in items.enumerated() {
+            var category: String? = nil
+            if let raw = item.category, !raw.isEmpty { category = Formats.category(raw) }
+            // 電腦端沒有店名時會把標題填成分類名，副標就不再重複寫一次
+            if category == item.title || category == Formats.category(item.title) { category = nil }
+            var account: String? = nil
+            if let raw = item.account, !raw.isEmpty { account = raw }
+            let row = DayDetailRow(id: "bank-\(index)", time: clock(item.time), title: item.title.isEmpty ? "—" : item.title, amount: item.amount, category: category, account: account)
+            if item.isFixed {
+                fixed.append(row)
+            } else {
+                living.append(row)
+            }
+        }
+        for entry in phone {
+            let named: Bool = Formats.category(entry.category) != "未分類"
+            living.append(DayDetailRow(id: "phone-" + entry.id, time: RecentEntries.clock(entry.createdAt), title: named ? entry.category : "手機記帳", amount: entry.amount, category: named ? "手機記帳" : nil, account: nil))
+        }
+        return DayDetail(living: sorted(living), fixed: sorted(fixed))
+    }
+
+    /// 有時間的依時間先後排在前面；沒時間的排後面、金額大到小。同值用 id 定序，重讀後順序不跳動
+    private static func sorted(_ rows: [DayDetailRow]) -> [DayDetailRow] {
+        return rows.sorted { (a: DayDetailRow, b: DayDetailRow) -> Bool in
+            switch (a.time, b.time) {
+            case let (x?, y?):
+                if x != y { return x < y }
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            case (nil, nil):
+                break
+            }
+            if a.amount != b.amount { return a.amount > b.amount }
+            return a.id.localizedStandardCompare(b.id) == .orderedAscending
+        }
+    }
+
+    /// 補成兩位數的 "HH:mm"，字串排序才會等於時間順序；格式不對是 nil
+    private static func clock(_ raw: String?) -> String? {
+        let parts: [Substring] = (raw ?? "").split(separator: ":")
+        guard parts.count >= 2, let hour = Int(parts[0]), let minute = Int(parts[1]),
+              (0...23).contains(hour), (0...59).contains(minute) else { return nil }
+        return String(format: "%02d:%02d", hour, minute)
+    }
+}
+
 /// 每日支出序列：電腦端帳本的每日合計＋手機尚未配對的記帳
 struct SpendSeries {
     private let bank: [String: Double]
@@ -394,6 +484,10 @@ struct SpendSeries {
     private let bankFixed: [String: Double]
     private let charges: [Snapshot.FixedCharge]
     private let phone: [String: Double]
+    /// 電腦端的每日明細
+    private let items: [String: [Snapshot.DayItem]]
+    /// 今天的手機未配對記帳（明細清單用）
+    private let phoneToday: [Entry]
     private let today: Date
     private let todayKey: String
     /// 快照是今天時的今日生活支出
@@ -404,11 +498,13 @@ struct SpendSeries {
         var bank: [String: Double] = [:]
         var bankLiving: [String: Double] = [:]
         var bankFixed: [String: Double] = [:]
+        var items: [String: [Snapshot.DayItem]] = [:]
         for month in snapshot.months {
             for day in month.daily {
                 if let spending = day.spending { bank[day.date] = spending }
                 if let value = day.living { bankLiving[day.date] = value }
                 if let value = day.fixed { bankFixed[day.date] = value }
+                if !day.items.isEmpty { items[day.date] = day.items }
             }
         }
         var phone: [String: Double] = [:]
@@ -416,12 +512,13 @@ struct SpendSeries {
             phone[entry.date, default: 0] += entry.amount
         }
         let todayKey: String = Formats.dayString(now)
+        let phoneToday: [Entry] = entries.filter { (e: Entry) -> Bool in !snapshot.isMatched(e) && e.date == todayKey }
         // 快照是今天且有本週資料時，缺 today_spent 就當 0
         var living: Double? = nil
         if snapshot.generatedAt == todayKey, let week = snapshot.week {
             living = week.todaySpent ?? 0
         }
-        return SpendSeries(bank: bank, bankLiving: bankLiving, bankFixed: bankFixed, charges: snapshot.fixedCharges, phone: phone, today: now, todayKey: todayKey, livingToday: living, week: snapshot.week)
+        return SpendSeries(bank: bank, bankLiving: bankLiving, bankFixed: bankFixed, charges: snapshot.fixedCharges, phone: phone, items: items, phoneToday: phoneToday, today: now, todayKey: todayKey, livingToday: living, week: snapshot.week)
     }
 
     /// 某天的全部支出；沒有任何資料是 nil
@@ -460,8 +557,25 @@ struct SpendSeries {
 
     /// 可以往回看幾天（到最早一天有銀行資料為止）
     var maxDaysBack: Int {
-        guard let first = bank.keys.min(), let date = SpendDates.date(first) else { return 0 }
+        // 本週只有手機記帳的日子也要到得了，單週長條點下去才不會停在別天
+        let monday: String = Formats.dayString(SpendDates.monday(of: today))
+        var keys: [String] = phone.keys.filter { (key: String) -> Bool in key >= monday && key <= todayKey }
+        if let first = bank.keys.min() { keys.append(first) }
+        guard let first = keys.min(), let date = SpendDates.date(first) else { return 0 }
         return max(0, SpendDates.days(from: date, to: today))
+    }
+
+    /// 某個日期是往回第幾天
+    func daysBack(to key: String) -> Int? {
+        guard let date = SpendDates.date(key) else { return nil }
+        let back: Int = SpendDates.days(from: date, to: today)
+        return back >= 0 ? back : nil
+    }
+
+    /// 某天的明細；手機未配對記帳只併在今天
+    func detail(on date: Date) -> DayDetail {
+        let key: String = Formats.dayString(date)
+        return DayDetail.make(items: items[key] ?? [], phone: key == todayKey ? phoneToday : [])
     }
 
     /// back＝往回幾天，0 是今天
@@ -503,7 +617,7 @@ struct SpendSeries {
         var note: String? = nil
         if !missing.isEmpty {
             if let first = bank.keys.min(), let last = bank.keys.max() {
-                note = missing.contains(where: { $0 < first }) ? "僅含本月資料" : "銀行資料至 " + SpendDates.short(last)
+                note = missing.contains(where: { $0 < first }) ? "僅含本月資料" : "資料截至 " + SpendDates.short(last)
             } else {
                 note = "尚無銀行資料"
             }
