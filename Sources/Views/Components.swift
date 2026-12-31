@@ -91,6 +91,24 @@ extension View {
     }
 }
 
+/// 有導覽列標題的分頁：導覽列固定不透明底色，捲上來的內容不會跟時間、標題疊在一起
+struct SolidNavigationBar: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            // iOS 26 預設的柔化邊緣是半透明的，範圍停在大標題高度，標題收合後會留一條色帶蓋住內容；改用硬邊緣
+            content
+                .toolbarBackground(Theme.bg, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+                .scrollEdgeEffectStyle(.hard, for: .top)
+        } else {
+            content
+                .toolbarBackground(Theme.bg, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+        }
+    }
+}
+
 /// 按下去會微縮的彈性按鈕（尊重「減少動態效果」）
 struct PressableStyle: ButtonStyle {
     var scale: CGFloat

@@ -111,6 +111,7 @@ struct SettingsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Theme.bg.ignoresSafeArea())
+            .modifier(SolidNavigationBar())
             // 底部墊一層不透明底色，清單文字才不會從分頁列後面透出來
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 Color.clear.frame(height: 0).background(Theme.bg)

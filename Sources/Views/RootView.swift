@@ -32,7 +32,7 @@ struct RootView: View {
                 .tag(AppTab.home)
 
                 page(title: "支出") { (snap: Snapshot) -> AnyView in
-                    AnyView(SpendView(snapshot: snap, mode: $spendMode, jump: spendJump))
+                    AnyView(SpendView(snapshot: snap, entries: store.visibleEntries, mode: $spendMode, jump: spendJump))
                 }
                 .tabItem { Label("支出", systemImage: "chart.pie") }
                 .tag(AppTab.spend)
@@ -55,7 +55,6 @@ struct RootView: View {
             bottomBar
         }
         .background(Theme.bg.ignoresSafeArea())
-        .tint(Theme.accent)
         // App 只做深色：系統元件（清單、導覽列、面板）也一起固定
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showAdd) {
@@ -64,6 +63,8 @@ struct RootView: View {
                 .presentationDragIndicator(.visible)
                 .presentationBackground(Theme.bg)
         }
+        // 要放在 sheet 外層，記帳面板的「取消」等系統按鈕才會吃到主色
+        .tint(Theme.accent)
         .onAppear {
             if store.folderName != nil && store.snapshot == nil {
                 store.reload()

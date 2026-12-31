@@ -5,6 +5,8 @@ import Charts
 
 struct SpendView: View {
     let snapshot: Snapshot
+    /// 手機上的記帳，只用來標示「支出合計」沒算進去的部分
+    let entries: [Entry]
 
     /// 0 本月／1 近三個月／2 固定扣款。由外層保管，事項頁才能直接帶到固定扣款
     @Binding var mode: Int
@@ -41,6 +43,7 @@ struct SpendView: View {
                 }
             }
             .background(Theme.bg.ignoresSafeArea())
+            .modifier(SolidNavigationBar())
             .onAppear {
                 if selectedMonth.isEmpty { selectedMonth = snapshot.thisMonth?.month ?? "" }
             }
@@ -63,7 +66,9 @@ struct SpendView: View {
                     .id(SpendView.topID)
             }
 
-            if mode == 0 {
+            if snapshot.reconcileFailed {
+                reconcileNotice
+            } else if mode == 0 {
                 monthSections
             } else {
                 threeMonthSections
@@ -86,6 +91,16 @@ struct SpendView: View {
 
     private static let topID: String = "spendTop"
 
+    /// 對帳未通過：跟首頁一致，不顯示任何支出金額
+    private var reconcileNotice: some View {
+        Section {
+            Text("對帳未通過，金額暫不顯示")
+                .foregroundStyle(Theme.text2)
+                .frame(minHeight: 44)
+        }
+        .listRowBackground(Theme.card)
+    }
+
     // MARK: - 本月
 
     @ViewBuilder
@@ -99,13 +114,22 @@ struct SpendView: View {
             .pickerStyle(.menu)
             .frame(minHeight: 44)
             if let month = activeMonth {
-                HStack {
-                    Text("支出合計").foregroundStyle(Theme.text)
-                    Spacer()
-                    Text(Formats.money(month.spending))
-                        .font(.title3.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(Theme.text)
-                        .contentTransition(.numericText())
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("支出合計").foregroundStyle(Theme.text)
+                        Spacer()
+                        Text(Formats.money(month.spending))
+                            .font(.title3.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Theme.text)
+                            .contentTransition(.numericText())
+                    }
+                    if month.month == snapshot.thisMonth?.month,
+                       let note = UnsyncedEntries.excludedNote(snapshot: snapshot, entries: entries, month: month.month) {
+                        Text(note)
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(Theme.text2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .frame(minHeight: 44)
                 .accessibilityElement(children: .combine)

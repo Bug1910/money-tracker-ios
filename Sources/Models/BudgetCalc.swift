@@ -40,6 +40,19 @@ struct UnsyncedEntries {
         }
         return UnsyncedEntries(necessary: necessary, other: other, today: today)
     }
+
+    /// 支出合計與支出分布只有電腦端帳本的數字；回傳「未含手機記帳 N 筆　金額」，該月（"yyyy-MM"）沒有未配對記帳就是 nil
+    static func excludedNote(snapshot: Snapshot, entries: [Entry], month: String) -> String? {
+        if month.isEmpty { return nil }
+        var count: Int = 0
+        var sum: Double = 0
+        for entry in entries where !snapshot.isMatched(entry) && entry.date.hasPrefix(month) {
+            count += 1
+            sum += entry.amount
+        }
+        if count == 0 { return nil }
+        return "未含手機記帳 \(count) 筆　" + Formats.money(sum)
+    }
 }
 
 struct BudgetFigures {
@@ -315,7 +328,7 @@ struct HomeMilestone {
 
 /// v14 支出分布的一塊
 struct HomeSpendBucket: Identifiable {
-    /// 金額大到小的序號，「其他」排最後
+    /// 金額大到小的序號，第四名以後併成的那一塊固定排最後
     let id: Int
     let name: String
     let amount: Double
@@ -345,29 +358,37 @@ enum HomeCalc {
         return HomeMilestone(goal: goal, need: goal - saved)
     }
 
-    /// 前三大類別＋「其他」。名稱本來就是「其他」的類別併進「其他」，畫面才不會出現兩塊
-    static func spendBuckets(items: [(name: String, amount: Double)], rest: Double) -> [HomeSpendBucket] {
-        var named: [(name: String, amount: Double)] = []
-        var other: Double = max(rest, 0)
-        for item in items where item.amount > 0 {
-            if item.name == "其他" {
-                other += item.amount
-            } else {
-                named.append(item)
-            }
-        }
-        named.sort { $0.amount > $1.amount }
+    /// 前三大類別＋第四名以後併成一塊。併成的那塊不叫「其他」，才不會跟本來就叫「其他」的類別混在一起。
+    /// rest／restCount 是電腦端已經合併掉的金額與類別數
+    static func spendBuckets(items: [(name: String, amount: Double)], rest: Double, restCount: Int?) -> [HomeSpendBucket] {
+        let named: [(name: String, amount: Double)] = items
+            .filter { $0.amount > 0 }
+            .sorted { $0.amount > $1.amount }
         var list: [HomeSpendBucket] = []
-        for (index, item) in named.enumerated() {
-            if index < 3 {
-                list.append(HomeSpendBucket(id: index, name: item.name, amount: item.amount))
+        for (index, item) in named.prefix(3).enumerated() {
+            list.append(HomeSpendBucket(id: index, name: item.name, amount: item.amount))
+        }
+        let tail: [(name: String, amount: Double)] = Array(named.dropFirst(3))
+        var merged: Double = max(rest, 0)
+        for item in tail { merged += item.amount }
+        if merged <= 0 { return list }
+
+        let name: String
+        if rest > 0 {
+            // 電腦端併掉的類別沒有名稱，只能講類別數
+            if let hidden = restCount, hidden > 0 {
+                name = "其餘 \(tail.count + hidden) 類"
             } else {
-                other += item.amount
+                name = "其餘類別"
             }
+        } else if tail.count == 1 {
+            name = tail[0].name
+        } else if tail.count == 2 {
+            name = tail[0].name + "與" + tail[1].name
+        } else {
+            name = "其餘 \(tail.count) 類"
         }
-        if other > 0 {
-            list.append(HomeSpendBucket(id: 3, name: "其他", amount: other))
-        }
+        list.append(HomeSpendBucket(id: 3, name: name, amount: merged))
         return list
     }
 }

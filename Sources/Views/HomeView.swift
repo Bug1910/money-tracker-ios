@@ -93,6 +93,8 @@ struct HomeView: View {
                         dataDate: dataDate,
                         available: liquidFigures?.available,
                         days: snapshot.liquid?.daysToPaydayFromToday,
+                        fixedTotal: snapshot.liquid?.fixedOutflowsTotal,
+                        savingsGap: snapshot.liquid?.savingsGap,
                         narrow: narrow
                     )
                     .padding(.horizontal, side)
@@ -110,6 +112,8 @@ struct HomeView: View {
                 HomeSpendSection(
                     buckets: buckets,
                     monthLabel: spendMonthLabel,
+                    hidesAmounts: figures.isReconcileFailed,
+                    phoneNote: UnsyncedEntries.excludedNote(snapshot: snapshot, entries: shownEntries, month: spendMonthKey),
                     narrow: narrow,
                     mapHeight: tall ? 216 : 168
                 )
@@ -160,17 +164,21 @@ struct HomeView: View {
             let items: [(name: String, amount: Double)] = compo.segments.map { (seg: Snapshot.CompoSegment) -> (name: String, amount: Double) in
                 (name: Formats.category(seg.name), amount: seg.amount)
             }
-            return HomeCalc.spendBuckets(items: items, rest: compo.rest?.amount ?? 0)
+            return HomeCalc.spendBuckets(items: items, rest: compo.rest?.amount ?? 0, restCount: compo.rest?.count)
         }
         guard let month = snapshot.months.last else { return [] }
         let items: [(name: String, amount: Double)] = month.categories.map { (c: Snapshot.CategoryAmount) -> (name: String, amount: Double) in
             (name: Formats.category(c.name), amount: c.amount)
         }
-        return HomeCalc.spendBuckets(items: items, rest: 0)
+        return HomeCalc.spendBuckets(items: items, rest: 0, restCount: nil)
+    }
+
+    private var spendMonthKey: String {
+        return snapshot.compo?.month ?? snapshot.months.last?.month ?? ""
     }
 
     private var spendMonthLabel: String {
-        let key: String = snapshot.compo?.month ?? snapshot.months.last?.month ?? ""
+        let key: String = spendMonthKey
         guard key.count >= 7, let n = Int(String(key.suffix(2))) else { return "本月" }
         return "\(n) 月"
     }
@@ -296,6 +304,7 @@ private struct HomeHero: View {
     @ScaledMetric(relativeTo: .largeTitle) private var bigSize: CGFloat = 48
     @ScaledMetric(relativeTo: .title3) private var currencySize: CGFloat = 20
     @ScaledMetric(relativeTo: .subheadline) private var formulaSize: CGFloat = 14
+    @ScaledMetric(relativeTo: .largeTitle) private var failedSize: CGFloat = 34
 
     private var selection: Binding<Int> {
         return Binding<Int>(
@@ -324,7 +333,7 @@ private struct HomeHero: View {
                     .padding(.top, 5)
             }
             if isReconcileFailed {
-                Text("對帳未通過，暫不顯示金額")
+                Text("金額暫不顯示")
                     .font(.subheadline)
                     .foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
@@ -388,18 +397,29 @@ private struct HomeHero: View {
 
     private var amountRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
-            if mainValue != nil {
+            if isReconcileFailed {
+                Text("對帳未通過")
+                    .font(.system(size: failedSize, weight: .bold))
+                    .foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if mainValue == nil {
+                Text("尚無資料")
+                    .font(.system(size: failedSize, weight: .bold))
+                    .foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
                 Text("NT$")
                     .font(.mtNumber(size: currencySize))
                     .foregroundStyle(Theme.text3)
+                NumberText(value: mainValue, font: .mtNumber(size: bigSize), animation: Motion.roll)
             }
-            NumberText(value: mainValue, font: .mtNumber(size: bigSize), animation: Motion.roll)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenBalance)
     }
 
     private var spokenBalance: String {
+        if isReconcileFailed { return mainLabel + "，對帳未通過" }
         guard let value = mainValue else { return mainLabel + "尚無資料" }
         var text: String = mainLabel + " " + Formats.money(value) + " 元"
         if pair == nil { text += "，存款扣除卡費" }
@@ -446,6 +466,8 @@ private struct HomeSlot {
     let key: String
     let label: String
     let amount: Double?
+    /// 有值時取代數字（例如「資料未更新」）
+    let message: String?
     let detail: String?
     let color: Color
     let spoken: String
@@ -460,6 +482,9 @@ private struct HomePairRow: View {
     /// 發薪日前可動用（已扣手機未同步記帳）
     let available: Double?
     let days: Int?
+    /// 可動用裡已扣掉的固定扣款合計與儲蓄缺口，只用來組說明文字
+    let fixedTotal: Double?
+    let savingsGap: Double?
     let narrow: Bool
 
     /// 左側大格目前放哪一個：false＝今日預算（發薪前可使用在右）
@@ -474,6 +499,8 @@ private struct HomePairRow: View {
     @ScaledMetric(relativeTo: .subheadline) private var sideTitleSize: CGFloat = 14
     @ScaledMetric(relativeTo: .title2) private var sideNumberSize: CGFloat = 22
     @ScaledMetric(relativeTo: .footnote) private var sideNoteSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .title) private var mainMessageSize: CGFloat = 28
+    @ScaledMetric(relativeTo: .headline) private var sideMessageSize: CGFloat = 18
 
     var body: some View {
         let stacked: Bool = dynamicTypeSize.isAccessibilitySize
@@ -482,13 +509,23 @@ private struct HomePairRow: View {
             : AnyLayout(HStackLayout(alignment: .bottom, spacing: narrow ? 8 : 10))
         let main: HomeSlot = showsPayday ? paydaySlot : todaySlot
         let other: HomeSlot = showsPayday ? todaySlot : paydaySlot
-        return layout {
-            mainCell(main)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            sideButton(other, stretched: stacked)
-                .layoutPriority(1)
+        return VStack(alignment: .leading, spacing: 8) {
+            layout {
+                mainCell(main)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                sideButton(other, stretched: stacked)
+                    .layoutPriority(1)
+            }
+            .frame(minHeight: 92, alignment: .bottom)
+            // 說明放在整列下方：互換前後都在同一處，高度不變。朗讀內容已含在發薪那一格
+            if let note = paydayNote {
+                Text(note)
+                    .font(.system(size: sideNoteSize, weight: .medium))
+                    .foregroundStyle(Theme.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
+            }
         }
-        .frame(minHeight: 92, alignment: .bottom)
         .animation(reduceMotion ? Animation.easeInOut(duration: 0.2) : Motion.swap, value: showsPayday)
     }
 
@@ -498,7 +535,16 @@ private struct HomePairRow: View {
                 .font(.system(size: mainTitleSize, weight: .bold))
                 .foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
-            NumberText(value: slot.amount, font: .mtNumber(size: narrow ? mainNarrowSize : mainSize, weight: .heavy), color: slot.color)
+            if let message = slot.message {
+                Text(message)
+                    .font(.system(size: mainMessageSize, weight: .bold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(.vertical, 8)
+            } else {
+                NumberText(value: slot.amount, font: .mtNumber(size: narrow ? mainNarrowSize : mainSize, weight: .heavy), color: slot.color)
+            }
             if let detail = slot.detail {
                 Text(detail)
                     .font(.system(size: mainNoteSize, weight: .medium))
@@ -521,7 +567,15 @@ private struct HomePairRow: View {
                         .foregroundStyle(Theme.text2)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                    NumberText(value: slot.amount, font: .mtNumber(size: sideNumberSize), color: slot.color)
+                    if let message = slot.message {
+                        Text(message)
+                            .font(.system(size: sideMessageSize, weight: .bold))
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    } else {
+                        NumberText(value: slot.amount, font: .mtNumber(size: sideNumberSize), color: slot.color)
+                    }
                     if let detail = slot.detail {
                         Text(detail)
                             .font(.system(size: sideNoteSize, weight: .medium))
@@ -552,6 +606,16 @@ private struct HomePairRow: View {
         .accessibilityValue(slot.spoken)
     }
 
+    /// 發薪前金額是負數時的說明：只列實際有扣的項目，兩項都沒扣就不顯示
+    private var paydayNote: String? {
+        guard let value = available, value < 0 else { return nil }
+        var items: [String] = []
+        if (fixedTotal ?? 0) > 0 { items.append("固定扣款") }
+        if (savingsGap ?? 0) > 0 { items.append("儲蓄") }
+        if items.isEmpty { return nil }
+        return "發薪前金額已扣除" + items.joined(separator: "與")
+    }
+
     private var paydaySlot: HomeSlot {
         var label: String = "發薪前可使用"
         var amount: Double? = nil
@@ -566,7 +630,9 @@ private struct HomePairRow: View {
             detail = "距發薪日 \(n) 天"
             spoken += "，距發薪日 \(n) 天"
         }
-        return HomeSlot(key: "payday", label: label, amount: amount, detail: detail, color: Theme.text, spoken: spoken)
+        if let note = paydayNote { spoken += "，" + note }
+        let message: String? = amount == nil ? "尚無資料" : nil
+        return HomeSlot(key: "payday", label: label, amount: amount, message: message, detail: detail, color: Theme.text, spoken: spoken)
     }
 
     private var todaySlot: HomeSlot {
@@ -574,10 +640,10 @@ private struct HomePairRow: View {
         if !isSnapshotToday {
             var detail: String = "資料日期不明"
             if let date = dataDate { detail = "依 " + date + " 資料" }
-            return makeTodaySlot(amount: nil, detail: detail, spoken: "今日預算尚無資料，" + detail)
+            return makeTodaySlot(amount: nil, message: "資料未更新", detail: detail, spoken: "今日預算資料未更新，" + detail)
         }
         guard let today = today else {
-            return makeTodaySlot(amount: nil, detail: nil, spoken: "今日預算尚無資料")
+            return makeTodaySlot(amount: nil, message: "尚無資料", detail: nil, spoken: "今日預算尚無資料")
         }
         if today.isUsedUp {
             let left: Double = today.usedUpRemaining
@@ -589,8 +655,8 @@ private struct HomePairRow: View {
         return makeTodaySlot(amount: today.remaining, detail: nil, spoken: spoken)
     }
 
-    private func makeTodaySlot(amount: Double?, detail: String?, spoken: String) -> HomeSlot {
-        return HomeSlot(key: "today", label: "今日預算", amount: amount, detail: detail, color: Theme.today, spoken: spoken)
+    private func makeTodaySlot(amount: Double?, message: String? = nil, detail: String?, spoken: String) -> HomeSlot {
+        return HomeSlot(key: "today", label: "今日預算", amount: amount, message: message, detail: detail, color: Theme.today, spoken: spoken)
     }
 }
 
@@ -730,7 +796,7 @@ private struct HomeSavingsSection: View {
                 if let actual = next.actual {
                     savedRow(actual)
                     if let step = HomeCalc.milestone(saved: actual, target: next.target) {
-                        milestoneRow(step)
+                        milestoneRow(step, saved: actual)
                     }
                 }
             }
@@ -756,19 +822,41 @@ private struct HomeSavingsSection: View {
         }
     }
 
-    private func milestoneRow(_ step: HomeMilestone) -> some View {
-        let need: Text = Text(Formats.money(step.need)).font(.mtNumber(size: lineNumberSize))
-        let reach: Text = Text(Formats.money(step.goal)).font(.mtNumber(size: lineNumberSize))
-        let line: Text = Text("再存 ") + need + Text("，達成 ") + reach
-        return HStack(spacing: 7) {
+    private func milestoneRow(_ step: HomeMilestone, saved: Double) -> some View {
+        HStack(spacing: 7) {
             Image(systemName: "flag")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.save)
-            line
+            milestoneText(step, saved: saved)
                 .font(.system(size: lineSize, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(Theme.text)
-                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// 已存 0 時「再存」與「達成」是同一個數字，只寫下一階段。
+    /// 放不下一行時整段換行，不在「達成」中間斷開
+    @ViewBuilder
+    private func milestoneText(_ step: HomeMilestone, saved: Double) -> some View {
+        let reach: Text = Text(Formats.money(step.goal)).font(.mtNumber(size: lineNumberSize))
+        if saved == 0 {
+            (Text("下一階段 ") + reach)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+        } else {
+            let need: Text = Text(Formats.money(step.need)).font(.mtNumber(size: lineNumberSize))
+            let first: Text = Text("再存 ") + need + Text("，")
+            let second: Text = Text("達成 ") + reach
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
+                    first.lineLimit(1)
+                    second.lineLimit(1)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    first.lineLimit(1).minimumScaleFactor(0.5)
+                    second.lineLimit(1).minimumScaleFactor(0.5)
+                }
+            }
         }
     }
 
@@ -793,7 +881,11 @@ private struct HomeSavingsSection: View {
             if let actual = next.actual {
                 parts.append("已存 " + Formats.money(actual) + " 元")
                 if let step = HomeCalc.milestone(saved: actual, target: next.target) {
-                    parts.append("再存 " + Formats.money(step.need) + " 元，達成 " + Formats.money(step.goal) + " 元")
+                    if actual == 0 {
+                        parts.append("下一階段 " + Formats.money(step.goal) + " 元")
+                    } else {
+                        parts.append("再存 " + Formats.money(step.need) + " 元，達成 " + Formats.money(step.goal) + " 元")
+                    }
                 }
             }
             if let remaining = next.remaining { parts.append("尚差 " + Formats.money(remaining) + " 元") }
@@ -806,9 +898,13 @@ private struct HomeSavingsSection: View {
 // MARK: - ⑤ 支出分布
 
 private struct HomeSpendSection: View {
-    /// 金額大到小，「其他」在最後
+    /// 金額大到小，第四名以後併成的那一塊在最後
     let buckets: [HomeSpendBucket]
     let monthLabel: String
+    /// 對帳未通過：只留標題，不顯示任何金額
+    let hidesAmounts: Bool
+    /// 「未含手機記帳 N 筆　金額」；沒有就是 nil
+    let phoneNote: String?
     let narrow: Bool
     let mapHeight: CGFloat
 
@@ -824,11 +920,18 @@ private struct HomeSpendSection: View {
     @ScaledMetric(relativeTo: .title2) private var barAmountSize: CGFloat = 24
     /// 右欄每塊的最小高度，跟著字級放大，名稱與金額排兩行時才裝得下
     @ScaledMetric(relativeTo: .headline) private var blockMinHeight: CGFloat = 44
+    @ScaledMetric(relativeTo: .headline) private var nameLineHeight: CGFloat = 20
+
+    /// 名稱長的色塊（併起來的「A與B」）可能折成兩行，多留一行高度才不會裁字
+    private func minimumHeight(_ bucket: HomeSpendBucket) -> CGFloat {
+        return bucket.name.count > 6 ? blockMinHeight + nameLineHeight : blockMinHeight
+    }
 
     /// 字級放大後右欄最小高度加總可能超過原本總高，這時整張色塊圖跟著長高
     private var effectiveMapHeight: CGFloat {
-        let count: Int = max(buckets.count - 1, 1)
-        return max(mapHeight, CGFloat(count) * blockMinHeight + 4 * CGFloat(count - 1))
+        var sum: CGFloat = 4 * CGFloat(max(buckets.count - 2, 0))
+        for bucket in buckets.dropFirst() { sum += minimumHeight(bucket) }
+        return max(mapHeight, sum)
     }
 
     var body: some View {
@@ -843,7 +946,19 @@ private struct HomeSpendSection: View {
                     .font(.system(size: monthSize, weight: .semibold))
                     .foregroundStyle(Theme.text2)
             }
-            if buckets.isEmpty {
+            if !hidesAmounts, let note = phoneNote {
+                Text(note)
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(Theme.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+            }
+            if hidesAmounts {
+                Text("金額暫不顯示")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.text2)
+                    .padding(.top, 8)
+            } else if buckets.isEmpty {
                 Text("本月尚無支出紀錄")
                     .font(.subheadline)
                     .foregroundStyle(Theme.text2)
@@ -911,7 +1026,7 @@ private struct HomeSpendSection: View {
         let clamped: CGFloat = CGFloat(min(max(share, 0.4), 0.6))
         let leftWidth: CGFloat = max(0, (width - 4) * clamped)
         let rightWidth: CGFloat = max(0, width - 4 - leftWidth)
-        let heights: [CGFloat] = blockHeights(rest.map { $0.amount }, available: effectiveMapHeight - 4 * CGFloat(rest.count - 1))
+        let heights: [CGFloat] = blockHeights(rest, available: effectiveMapHeight - 4 * CGFloat(rest.count - 1))
         return HStack(spacing: 4) {
             topBlock(top)
                 .frame(width: leftWidth, height: effectiveMapHeight)
@@ -925,23 +1040,24 @@ private struct HomeSpendSection: View {
     }
 
     /// 依金額比例分高度；分到不足最小高度的固定成最小高度，剩下的高度再分給其他塊
-    private func blockHeights(_ amounts: [Double], available: CGFloat) -> [CGFloat] {
-        let minimum: CGFloat = blockMinHeight
+    private func blockHeights(_ items: [HomeSpendBucket], available: CGFloat) -> [CGFloat] {
+        let amounts: [Double] = items.map { $0.amount }
+        let minimums: [CGFloat] = items.map { minimumHeight($0) }
         var fixed: [Bool] = Array(repeating: false, count: amounts.count)
-        var result: [CGFloat] = Array(repeating: minimum, count: amounts.count)
+        var result: [CGFloat] = minimums
         var changed: Bool = true
         while changed {
             changed = false
             var remaining: CGFloat = available
             var sum: Double = 0
             for i in amounts.indices {
-                if fixed[i] { remaining -= minimum } else { sum += amounts[i] }
+                if fixed[i] { remaining -= minimums[i] } else { sum += amounts[i] }
             }
             for i in amounts.indices where !fixed[i] {
-                let height: CGFloat = sum > 0 ? remaining * CGFloat(amounts[i] / sum) : minimum
-                if height < minimum {
+                let height: CGFloat = sum > 0 ? remaining * CGFloat(amounts[i] / sum) : minimums[i]
+                if height < minimums[i] {
                     fixed[i] = true
-                    result[i] = minimum
+                    result[i] = minimums[i]
                     changed = true
                 } else {
                     result[i] = height
@@ -1016,7 +1132,7 @@ private struct HomeSpendSection: View {
         Text(name)
             .font(.system(size: nameSize, weight: .bold))
             .foregroundStyle(Theme.text)
-            .lineLimit(1)
+            .lineLimit(2)
             .minimumScaleFactor(0.6)
     }
 

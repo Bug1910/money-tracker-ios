@@ -148,6 +148,7 @@ struct ItemsView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Theme.bg.ignoresSafeArea())
+        .modifier(SolidNavigationBar())
     }
 
     /// 固定扣款入口：有不符就寫項數，整列點了到支出頁的固定扣款清單。中性色，不用警示色
