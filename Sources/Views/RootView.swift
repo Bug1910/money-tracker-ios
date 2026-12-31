@@ -144,11 +144,15 @@ struct RootView: View {
                         .font(.subheadline)
                         .foregroundStyle(Theme.text)
                     Spacer()
-                    Button("復原") {
+                    // 尺寸放在按鈕標籤裡面，整塊 64×44 都能點（放在按鈕外面只有兩個字可點）
+                    Button {
                         withAnimation(reduceMotion ? nil : .default) { store.undoRemove() }
+                    } label: {
+                        Text("復原")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minWidth: 64, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minWidth: 44, minHeight: 44)
                 }
                 .padding(.horizontal, 16)
                 .background(Theme.card, in: Capsule())

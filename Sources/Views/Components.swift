@@ -93,13 +93,23 @@ extension View {
 
 /// 有導覽列標題的分頁：導覽列固定不透明底色，捲上來的內容不會跟時間、標題疊在一起
 struct SolidNavigationBar: ViewModifier {
+    /// 大標題是否已經收合（iOS 26 用）
+    @State private var isScrolled: Bool = false
+
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            // iOS 26 預設的柔化邊緣是半透明的，範圍停在大標題高度，標題收合後會留一條色帶蓋住內容；改用硬邊緣
+            // iOS 26 預設的柔化邊緣是半透明的，標題收合後會留一條色帶蓋住內容；改用硬邊緣。
+            // 硬邊緣仍會隱約透出捲上去的字，所以捲過大標題後再墊不透明底色；
+            // 停在頂端時不可墊：它會蓋住大標題
             content
+                .onScrollGeometryChange(for: Bool.self) { (geometry: ScrollGeometry) -> Bool in
+                    return geometry.contentOffset.y + geometry.contentInsets.top > 60
+                } action: { (_: Bool, scrolled: Bool) in
+                    isScrolled = scrolled
+                }
                 .toolbarBackground(Theme.bg, for: .navigationBar)
-                .toolbarBackground(.visible, for: .navigationBar)
+                .toolbarBackground(isScrolled ? Visibility.visible : Visibility.automatic, for: .navigationBar)
                 .scrollEdgeEffectStyle(.hard, for: .top)
         } else {
             content

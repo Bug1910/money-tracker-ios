@@ -272,9 +272,14 @@ private struct UndoBar: View {
             .foregroundStyle(Theme.text)
     }
 
+    /// 尺寸放在按鈕標籤裡面，整塊 64×44 都能點（放在按鈕外面只有兩個字可點）
     private var button: some View {
-        Button("復原", action: undo)
-            .font(.subheadline.weight(.semibold))
-            .frame(minWidth: 44, minHeight: 44)
+        Button(action: undo) {
+            Text("復原")
+                .font(.subheadline.weight(.semibold))
+                .frame(minWidth: 64, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
     }
 }

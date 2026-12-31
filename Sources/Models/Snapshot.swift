@@ -55,6 +55,8 @@ struct Snapshot: Decodable {
     let fixedCharges: [FixedCharge]
     /// 固定扣款核對日期 "yyyy-MM-dd"；沒有就是空字串
     let fixedChargesCheckedAt: String
+    /// 走勢資料；nil ＝ 舊快照
+    let trend: Trend?
 
     enum CodingKeys: String, CodingKey {
         case generatedAt = "generated_at"
@@ -68,7 +70,7 @@ struct Snapshot: Decodable {
         case fixedOutflows = "fixed_outflows"
         case cardMove = "card_move"
         case matchedEntryIds = "matched_entry_ids"
-        case week, holdings
+        case week, holdings, trend
         case nextGoal = "next_goal"
         case fixedCharges = "fixed_charges"
         case fixedChargesCheckedAt = "fixed_charges_checked_at"
@@ -103,6 +105,7 @@ struct Snapshot: Decodable {
         let goalIsNull: Bool? = try? c.decodeNil(forKey: .nextGoal)
         nextGoalAllReached = c.contains(.nextGoal) && (goalIsNull ?? false)
         holdings = c.lenient(Holdings.self, .holdings)
+        trend = c.lenient(Trend.self, .trend)
         fixedCharges = c.lenient([FixedCharge].self, .fixedCharges) ?? []
         fixedChargesCheckedAt = c.lenient(String.self, .fixedChargesCheckedAt) ?? ""
     }
@@ -203,8 +206,12 @@ struct Snapshot: Decodable {
         let remaining: Double?
         /// 進度百分比 0～100
         let pct: Double?
+        /// 存放帳戶名稱；舊快照是空陣列
+        let accounts: [String]
+        /// 存放銀行名稱；舊快照是空陣列
+        let banks: [String]
 
-        enum CodingKeys: String, CodingKey { case label, target, actual, remaining, pct }
+        enum CodingKeys: String, CodingKey { case label, target, actual, remaining, pct, accounts, banks }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -213,6 +220,59 @@ struct Snapshot: Decodable {
             actual = c.lenient(Double.self, .actual)
             remaining = c.lenient(Double.self, .remaining)
             pct = c.lenient(Double.self, .pct)
+            accounts = c.lenient([String].self, .accounts) ?? []
+            banks = c.lenient([String].self, .banks) ?? []
+        }
+    }
+
+    /// 走勢。首頁只讀資產那一塊
+    struct Trend: Decodable {
+        let assets: AssetSeries?
+
+        enum CodingKeys: String, CodingKey { case assets }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            assets = c.lenient(AssetSeries.self, .assets)
+        }
+    }
+
+    struct AssetSeries: Decodable {
+        /// 舊到新，一天一筆
+        let days: [AssetDay]
+
+        enum CodingKeys: String, CodingKey { case days }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            days = c.lenient([AssetDay].self, .days) ?? []
+        }
+    }
+
+    struct AssetDay: Decodable {
+        let date: String
+        let total: Double?
+
+        enum CodingKeys: String, CodingKey { case date, total }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            date = c.lenient(String.self, .date) ?? ""
+            total = c.lenient(Double.self, .total)
+        }
+    }
+
+    /// 一天的帳本支出（含固定支出）
+    struct DaySpending: Decodable {
+        let date: String
+        let spending: Double?
+
+        enum CodingKeys: String, CodingKey { case date, spending }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            date = c.lenient(String.self, .date) ?? ""
+            spending = c.lenient(Double.self, .spending)
         }
     }
 
@@ -690,10 +750,12 @@ struct Snapshot: Decodable {
         let left: Double
         let settled: Bool
         let categories: [CategoryAmount]
+        /// 每日支出；舊快照是空陣列
+        let daily: [DaySpending]
         var id: String { month }
 
         enum CodingKeys: String, CodingKey {
-            case month, income, spending, left, settled, categories
+            case month, income, spending, left, settled, categories, daily
         }
 
         init(from decoder: Decoder) throws {
@@ -704,6 +766,7 @@ struct Snapshot: Decodable {
             left = c.lenient(Double.self, .left) ?? 0
             settled = c.lenient(Bool.self, .settled) ?? false
             categories = c.lenient([CategoryAmount].self, .categories) ?? []
+            daily = c.lenient([DaySpending].self, .daily) ?? []
         }
     }
 

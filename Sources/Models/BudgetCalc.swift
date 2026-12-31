@@ -271,9 +271,7 @@ struct HomeFigures {
         if !isSnapshotToday && !isInWeek(start: week.start, today: today) { return nil }
         let source: Double? = isSnapshotToday ? week.todayBudget : week.perDay
         guard let budget = source else { return nil }
-        // 快照不是今天的：裡面的「今天已用」是別天的，不能算進今天
-        let snapshotSpent: Double = isSnapshotToday ? (week.todaySpent ?? 0) : 0
-        let used: Double = snapshotSpent + unsyncedToday
+        let used: Double = HomeCalc.spentToday(week: week, isSnapshotToday: isSnapshotToday, unsyncedToday: unsyncedToday)
         var weekSpent: Double? = nil
         if let spent = week.spent {
             weekSpent = spent + unsyncedToday
@@ -336,6 +334,40 @@ struct HomeSpendBucket: Identifiable {
 
 /// v14 首頁用的純函式
 enum HomeCalc {
+    /// 今日已花＝快照的今日生活支出（快照是今天才算）＋手機今天記、尚未配對的合計。
+    /// 今日預算格與支出分析的「單日」共用，兩處數字才會一致
+    static func spentToday(week: Snapshot.Week?, isSnapshotToday: Bool, unsyncedToday: Double) -> Double {
+        let snapshotSpent: Double = isSnapshotToday ? (week?.todaySpent ?? 0) : 0
+        return snapshotSpent + unsyncedToday
+    }
+
+    /// 當月月初至今的資產走勢；快照沒有 trend.assets 就是 nil。
+    /// 最後一點扣掉手機尚未配對的記帳，才會跟首頁大字一致
+    static func assetTrend(snapshot: Snapshot, entries: [Entry], now: Date = Date()) -> AssetTrend? {
+        let todayKey: String = Formats.dayString(now)
+        var all: [AssetPoint] = []
+        for day in snapshot.trend?.assets?.days ?? [] {
+            guard let total = day.total, day.date.count == 10, day.date <= todayKey else { continue }
+            all.append(AssetPoint(key: day.date, value: total))
+        }
+        all.sort { $0.key < $1.key }
+        guard let last = all.last else { return nil }
+        let month: String = String(last.key.prefix(7))
+        var points: [AssetPoint] = all.filter { $0.key.hasPrefix(month) }
+        // 走勢的欄位是總資產；跟扣卡後餘額同一個數字時才沿用大字的名稱
+        let name: String = snapshot.holdings?.afterCards == last.value ? "扣卡後餘額" : "總資產"
+        let unsynced: Double = UnsyncedEntries.make(snapshot: snapshot, entries: entries, now: now).all
+        // 月初值要在扣手機記帳之前取：當月只有一天資料時，首尾是同一點
+        let opening: Double = points.first?.value ?? last.value
+        points[points.count - 1] = AssetPoint(key: last.key, value: last.value - unsynced)
+        var changeLabel: String = "本月變化"
+        if !todayKey.hasPrefix(month), let number = Int(String(month.suffix(2))) {
+            changeLabel = "\(number) 月變化"
+        }
+        let lastLabel: String = last.key == todayKey ? "今日" : SpendDates.short(last.key)
+        return AssetTrend(points: points, first: opening, name: name, changeLabel: changeLabel, lastLabel: lastLabel)
+    }
+
     /// 三個欄位缺任何一個（舊快照）或對帳未通過就是 nil，畫面退回單一的目前餘額
     static func balancePair(snapshot: Snapshot, entries: [Entry]) -> HomeBalancePair? {
         if snapshot.reconcileFailed { return nil }
@@ -390,5 +422,226 @@ enum HomeCalc {
         }
         list.append(HomeSpendBucket(id: 3, name: name, amount: merged))
         return list
+    }
+}
+
+// MARK: - 支出分析與資產走勢
+
+struct AssetPoint {
+    /// "yyyy-MM-dd"
+    let key: String
+    let value: Double
+}
+
+/// 當月月初至今；points 至少一筆
+struct AssetTrend {
+    let points: [AssetPoint]
+    /// 月初值（不扣手機未配對記帳）
+    let first: Double
+    /// "扣卡後餘額" 或 "總資產"
+    let name: String
+    let changeLabel: String
+    /// 橫軸右端的字
+    let lastLabel: String
+
+    var current: Double { points.last?.value ?? 0 }
+    var change: Double { current - first }
+}
+
+/// "yyyy-MM-dd" 與日曆之間的小工具
+enum SpendDates {
+    private static var calendar: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone.current
+        return cal
+    }
+
+    static func date(_ key: String) -> Date? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone.current
+        f.dateFormat = "yyyy-MM-dd"
+        return f.date(from: key)
+    }
+
+    static func add(_ days: Int, to date: Date) -> Date {
+        return calendar.date(byAdding: .day, value: days, to: date) ?? date
+    }
+
+    static func days(from: Date, to: Date) -> Int {
+        let cal = calendar
+        return cal.dateComponents([.day], from: cal.startOfDay(for: from), to: cal.startOfDay(for: to)).day ?? 0
+    }
+
+    /// 該週的週一
+    static func monday(of date: Date) -> Date {
+        // weekday：1＝週日
+        let weekday: Int = calendar.component(.weekday, from: date)
+        return add(-((weekday + 5) % 7), to: date)
+    }
+
+    /// "M/D"
+    static func short(_ key: String) -> String {
+        guard let value = date(key) else { return key }
+        let parts = calendar.dateComponents([.month, .day], from: value)
+        return "\(parts.month ?? 0)/\(parts.day ?? 0)"
+    }
+
+    /// "M 月 D 日 週X"
+    static func long(_ date: Date) -> String {
+        let names: [String] = ["日", "一", "二", "三", "四", "五", "六"]
+        let parts = calendar.dateComponents([.month, .day, .weekday], from: date)
+        let index: Int = min(max((parts.weekday ?? 1) - 1, 0), 6)
+        return "\(parts.month ?? 0) 月 \(parts.day ?? 0) 日 週" + names[index]
+    }
+}
+
+/// 單週長條的一天
+struct SpendWeekDay: Identifiable {
+    /// 0＝週一
+    let id: Int
+    let key: String
+    /// nil ＝ 未來日，或沒有這天的資料（不可當 0）
+    let amount: Double?
+    let isToday: Bool
+}
+
+struct SpendWeek {
+    let days: [SpendWeekDay]
+    let total: Double?
+    /// "M/D – M/D"
+    let rangeLabel: String
+    /// 資料不完整的說明
+    let note: String?
+    /// 今天帳本上的固定與分期支出，沒算在今天那根長條與週累計裡
+    let todayFixedExtra: Double?
+    /// 本週生活費「已用／額度」；快照不是本週的就是 nil
+    let livingSpent: Double?
+    let livingAllowance: Double?
+}
+
+/// 單日畫面的內容
+struct SpendDayFigures {
+    let date: Date
+    let amount: Double?
+    /// 今天帳本上另有、不算在「今日已花」裡的固定與分期支出
+    let fixedExtra: Double?
+    /// 這天沒有銀行資料，amount 只有手機記帳
+    let phoneOnly: Bool
+}
+
+/// 每日支出序列：電腦端帳本的每日合計＋手機尚未配對的記帳
+struct SpendSeries {
+    private let bank: [String: Double]
+    private let phone: [String: Double]
+    private let today: Date
+    private let todayKey: String
+    /// 快照是今天時的今日生活支出
+    private let livingToday: Double?
+    private let week: Snapshot.Week?
+
+    static func make(snapshot: Snapshot, entries: [Entry], now: Date = Date()) -> SpendSeries {
+        var bank: [String: Double] = [:]
+        for month in snapshot.months {
+            for day in month.daily {
+                if let spending = day.spending { bank[day.date] = spending }
+            }
+        }
+        var phone: [String: Double] = [:]
+        for entry in entries where !snapshot.isMatched(entry) {
+            phone[entry.date, default: 0] += entry.amount
+        }
+        let todayKey: String = Formats.dayString(now)
+        // 快照是今天且有本週資料時，跟今日預算格一樣缺 today_spent 就當 0
+        var living: Double? = nil
+        if snapshot.generatedAt == todayKey, let week = snapshot.week {
+            living = week.todaySpent ?? 0
+        }
+        return SpendSeries(bank: bank, phone: phone, today: now, todayKey: todayKey, livingToday: living, week: snapshot.week)
+    }
+
+    /// 某天的全部支出；沒有任何資料是 nil
+    private func total(_ key: String) -> Double? {
+        if let value = bank[key] { return value + (phone[key] ?? 0) }
+        return phone[key]
+    }
+
+    /// 今天的生活支出（跟今日預算格的「已花」同一個算法）；快照不是今天是 nil
+    private var spentToday: Double? {
+        if livingToday == nil { return nil }
+        return HomeCalc.spentToday(week: week, isSnapshotToday: true, unsyncedToday: phone[todayKey] ?? 0)
+    }
+
+    /// 今天帳本上超出生活支出的部分（固定與分期）；不足 1 元不提
+    private var fixedExtraToday: Double? {
+        guard let living = livingToday, let value = bank[todayKey] else { return nil }
+        let extra: Double = value - living
+        return extra >= 1 ? extra : nil
+    }
+
+    /// 快照有沒有帳本的每日支出（舊格式沒有）
+    var hasDailyData: Bool {
+        return !bank.isEmpty
+    }
+
+    /// 可以往回看幾天（到最早一天有銀行資料為止）
+    var maxDaysBack: Int {
+        guard let first = bank.keys.min(), let date = SpendDates.date(first) else { return 0 }
+        return max(0, SpendDates.days(from: date, to: today))
+    }
+
+    /// back＝往回幾天，0 是今天
+    func day(back: Int) -> SpendDayFigures {
+        let date: Date = SpendDates.add(-back, to: today)
+        let key: String = Formats.dayString(date)
+        if key == todayKey, let spent = spentToday {
+            return SpendDayFigures(date: date, amount: spent, fixedExtra: fixedExtraToday, phoneOnly: false)
+        }
+        return SpendDayFigures(date: date, amount: total(key), fixedExtra: nil, phoneOnly: bank[key] == nil && phone[key] != nil)
+    }
+
+    /// 本週（週一～週日）
+    func currentWeek() -> SpendWeek {
+        let monday: Date = SpendDates.monday(of: today)
+        var days: [SpendWeekDay] = []
+        var sum: Double? = nil
+        var missing: [String] = []
+        for offset in 0..<7 {
+            let key: String = Formats.dayString(SpendDates.add(offset, to: monday))
+            var amount: Double? = nil
+            if key <= todayKey {
+                // 今天那根跟「單日」、今日預算格的已花同一個數字
+                if key == todayKey, let spent = spentToday {
+                    amount = spent
+                } else {
+                    amount = total(key)
+                }
+                if bank[key] == nil && !(key == todayKey && livingToday != nil) { missing.append(key) }
+            }
+            if let value = amount { sum = (sum ?? 0) + value }
+            days.append(SpendWeekDay(id: offset, key: key, amount: amount, isToday: key == todayKey))
+        }
+
+        var note: String? = nil
+        if !missing.isEmpty {
+            if let first = bank.keys.min(), let last = bank.keys.max() {
+                note = missing.contains(where: { $0 < first }) ? "僅含本月資料" : "銀行資料至 " + SpendDates.short(last)
+            } else {
+                note = "尚無銀行資料"
+            }
+        }
+
+        let mondayKey: String = days.first?.key ?? ""
+        var livingSpent: Double? = nil
+        var livingAllowance: Double? = nil
+        if let week = week, week.start == mondayKey, let spent = week.spent, let allowance = week.allowance {
+            var unsynced: Double = 0
+            for day in days where day.key <= todayKey { unsynced += phone[day.key] ?? 0 }
+            livingSpent = spent + unsynced
+            livingAllowance = allowance
+        }
+
+        let range: String = SpendDates.short(mondayKey) + " – " + SpendDates.short(days.last?.key ?? "")
+        return SpendWeek(days: days, total: sum, rangeLabel: range, note: note, todayFixedExtra: fixedExtraToday, livingSpent: livingSpent, livingAllowance: livingAllowance)
     }
 }
