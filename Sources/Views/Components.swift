@@ -545,16 +545,19 @@ struct SegmentedPill: View {
     @Binding var selection: Int
     let style: Style
     let label: String
+    /// 每段文字前的圖示（SF Symbol 名稱）；nil ＝ 只有文字
+    let icons: [String]?
     @Namespace private var space
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .subheadline) private var fontSize: CGFloat = 15
 
-    init(titles: [String], selection: Binding<Int>, style: Style = .glass, label: String = "顯示切換") {
+    init(titles: [String], selection: Binding<Int>, style: Style = .glass, label: String = "顯示切換", icons: [String]? = nil) {
         self.titles = titles
         self._selection = selection
         self.style = style
         self.label = label
+        self.icons = icons
     }
 
     private var inset: CGFloat { return style == .glass ? 2 : 4 }
@@ -610,12 +613,10 @@ struct SegmentedPill: View {
         return Button(action: { selection = index }) {
             ZStack {
                 // 先用粗體佔位，選中變粗時寬度不跳
-                Text(titles[index])
-                    .font(.system(size: fontSize, weight: strong))
+                segmentLabel(index, weight: strong)
                     .hidden()
                     .accessibilityHidden(true)
-                Text(titles[index])
-                    .font(.system(size: fontSize, weight: selected ? strong : .semibold))
+                segmentLabel(index, weight: selected ? strong : .semibold)
                     .foregroundStyle(ink)
             }
             .lineLimit(1)
@@ -627,6 +628,16 @@ struct SegmentedPill: View {
         .buttonStyle(.plain)
         .matchedGeometryEffect(id: index, in: space)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func segmentLabel(_ index: Int, weight: Font.Weight) -> some View {
+        return HStack(spacing: 6) {
+            if let icons = icons, index < icons.count {
+                Image(systemName: icons[index]).accessibilityHidden(true)
+            }
+            Text(titles[index])
+        }
+        .font(.system(size: fontSize, weight: weight))
     }
 }
 

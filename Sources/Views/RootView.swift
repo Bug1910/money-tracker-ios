@@ -32,7 +32,7 @@ struct RootView: View {
                 .tag(AppTab.home)
 
                 page(title: "支出") { (snap: Snapshot) -> AnyView in
-                    AnyView(SpendView(snapshot: snap, entries: store.visibleEntries, mode: $spendMode, jump: spendJump))
+                    AnyView(SpendView(snapshot: snap, entries: store.visibleEntries, store: store, mode: $spendMode, jump: spendJump))
                 }
                 .tabItem { Label("支出", systemImage: "chart.pie") }
                 .tag(AppTab.spend)

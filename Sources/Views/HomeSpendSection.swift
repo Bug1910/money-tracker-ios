@@ -341,6 +341,7 @@ struct HomeSpendSection: View {
         parts.append(row.title)
         if let category = row.category { parts.append(category) }
         if let account = row.account { parts.append(account) }
+        if let place = row.place { parts.append(place) }
         if row.amount.rounded() < 0 {
             parts.append("退款 " + Formats.money(-row.amount) + " 元")
         } else {

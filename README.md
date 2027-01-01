@@ -3,9 +3,11 @@
 一個只給自己用的記帳 App。電腦端程式把帳本算成 `snapshot.json`，放在雲端硬碟資料夾；
 手機 App 讀它、顯示數字，並把手動記帳寫進同資料夾的 `entries.json`，電腦端再配對進帳本。
 
-## 它在做什麼（v12，2026-12-30）
+## 它在做什麼（v20，2027-01-01）
 
-這版更新：首頁最大的數字改成「目前餘額」，下面的小字點一下可在「發薪前還可使用」與「今日已花」之間切換（下次打開維持上次選的）。
+v20 更新：支出頁「本月」的分類可點進去看該月每一筆（新檔 `CategoryDetail.swift` 負責挑出並排好該分類的資料、`CategoryDetailView.swift` 負責畫面）；記帳時可選「現金｜刷卡」，刷卡的筆算進信用卡應繳、不扣存款合計。
+
+v12 更新：首頁最大的數字改成「目前餘額」，下面的小字點一下可在「發薪前還可使用」與「今日已花」之間切換（下次打開維持上次選的）。
 
 四個分頁，前三頁底部都有一顆大大的「記帳」：
 
@@ -41,6 +43,8 @@ App 只寫 `entries.json`，**絕不改 `snapshot.json`**。
 | `Sources/Models/AppLog.swift` | App 自己的日誌（Documents/logs，留 7 天，不記金額店名帳號） |
 | `Sources/Views/RootView.swift` | 四分頁骨架、底部「記帳」按鈕、刪除後的「復原」 |
 | `Sources/Views/HomeView.swift` | 首頁 |
+| `Sources/Models/CategoryDetail.swift` | 分類明細的整理員：挑出某月某分類的每一筆與尚未配對的手機記帳（只讀不寫） |
+| `Sources/Views/CategoryDetailView.swift` | 分類明細頁（合計、日期方塊清單、手機記帳） |
 | `Sources/Views/SpendView.swift` | 支出頁（本月／近三個月圖表、固定扣款切換） |
 | `Sources/Views/RecentEntriesView.swift` | 首頁「今日記帳」列、記帳紀錄面板（左滑刪除、復原） |
 | `Sources/Views/FixedChargesView.swift` | 固定扣款清單（支出頁第三個切換） |

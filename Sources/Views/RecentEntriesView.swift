@@ -177,9 +177,9 @@ struct RecentEntriesSheet: View {
     }
 
     private func statusText(_ entry: Entry) -> String {
-        if snapshot.isMatched(entry) { return "已入帳" }
+        if snapshot.isMatched(entry) { return "已對帳" }
         if store.isPending(entry) { return "待同步" }
-        return "已同步"
+        return "已儲存"
     }
 
     /// 今日的列寫時分，先前的列寫日期
@@ -226,8 +226,8 @@ struct RecentEntriesSheet: View {
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(Theme.text2)
                 .fixedSize(horizontal: false, vertical: true)
-            if entry.isApplePay {
-                Text("感應付款")
+            if let method = entry.methodLabel {
+                Text(method)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(Theme.accent)
                     .padding(.horizontal, 6)

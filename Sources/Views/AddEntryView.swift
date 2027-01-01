@@ -1,5 +1,6 @@
 // 角色：記帳畫面（v11「常駐按鈕」）。打開就是大數字鍵盤，打金額、按「儲存」就完成，其他都不用管。
 // 分類、日期、備註、必要支出是數字鍵上方的四顆常駐按鈕；日期預設今天、分類交給電腦猜。
+// 按鈕上方是「現金｜刷卡」切換（v20），每次打開都回到現金；刷卡的筆算進信用卡應繳，不扣存款。
 // 點「分類」或「日期」時，數字鍵的位置換成分類按鈕或日期滾輪；點「備註」時換成輸入列，貼在系統鍵盤上緣。
 // 存下去先進手機本機佇列（資料不會丟），再背景補寫雲端資料夾；寫不進去會在這裡說明。
 // 存完：成功觸覺回饋＋打勾提示（蓋在金額與按鈕區，不疊在數字鍵上），自動關閉；首頁立刻反映。
@@ -23,6 +24,8 @@ struct AddEntryView: View {
     @State private var panel: Panel = .keys
     @State private var noteMode: Bool = false
     @State private var necessary = false
+    /// 0 現金／1 刷卡。畫面每次打開都是新的，所以一定回到現金
+    @State private var methodIndex: Int = 0
     @State private var category: String = ""
     @State private var note: String = ""
     @State private var date: Date = Date()
@@ -33,6 +36,10 @@ struct AddEntryView: View {
     private static let maxDigits = 8
     /// 可用高度低於此值視為矮螢幕（例如 375×667、320×693），改用窄按鈕與矮數字鍵
     private static let compactHeight: CGFloat = 680
+    /// XXL 以上的按鈕比較高，加上付款切換後，要更早改用矮版面
+    private static let largeTypeCompactHeight: CGFloat = 760
+
+    private var paysByCard: Bool { return methodIndex == 1 }
 
     private var amountValue: Int? {
         guard let v = Int(digits), v > 0 else { return nil }
@@ -65,13 +72,16 @@ struct AddEntryView: View {
 
     var body: some View {
         GeometryReader { (proxy: GeometryProxy) in
-            content(compact: proxy.size.height < AddEntryView.compactHeight)
+            content(compact: proxy.size.height < (typeSize >= .xxLarge ? AddEntryView.largeTypeCompactHeight : AddEntryView.compactHeight))
         }
         .background(Theme.bg.ignoresSafeArea())
         // 再大的字級會讓數字鍵與四顆按鈕放不進同一個畫面
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .onChange(of: category) { (_: String, newValue: String) in
             if !newValue.isEmpty { necessary = necessaryNames.contains(newValue) }
+        }
+        .onChange(of: methodIndex) { (_: Int, _: Int) in
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
         .onChange(of: noteFocused) { (_: Bool, focused: Bool) in
             if !focused { noteMode = false }
@@ -116,6 +126,9 @@ struct AddEntryView: View {
             if noteMode {
                 noteSummary
             } else {
+                // 跟下面四顆按鈕多留一段距離，避免誤按
+                methodSwitch
+                    .padding(.bottom, compact ? 8 : 10)
                 optionButtons(compact: compact)
                 if !compact {
                     necessaryNote
@@ -148,7 +161,14 @@ struct AddEntryView: View {
                     .contentTransition(.numericText())
                     .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: digits)
             }
-            if digits.isEmpty {
+            // 刷卡說明跟「輸入金額」用同一行，不另外佔高度
+            if paysByCard {
+                Text("計入信用卡應繳")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Theme.accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            } else if digits.isEmpty {
                 Text("輸入金額")
                     .font(.footnote)
                     .foregroundStyle(Theme.text2)
@@ -157,7 +177,16 @@ struct AddEntryView: View {
         }
         .padding(.horizontal, 20)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(digits.isEmpty ? "金額，尚未輸入" : "金額 " + shown + " 元")
+        .accessibilityLabel((digits.isEmpty ? "金額，尚未輸入" : "金額 " + shown + " 元") + (paysByCard ? "，計入信用卡應繳" : ""))
+    }
+
+    // MARK: - 付款方式
+
+    private var methodSwitch: some View {
+        SegmentedPill(titles: ["現金", "刷卡"], selection: $methodIndex, style: .solid, label: "付款方式", icons: ["banknote", "creditcard"])
+            .frame(width: 232)
+            // 字級再大會改成上下兩段，把數字鍵擠出畫面
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     private var dateLabel: String {
@@ -504,7 +533,8 @@ struct AddEntryView: View {
         noteFocused = false
         noteMode = false
         panel = .keys
-        store.record(amount: amount, necessary: necessary, category: category, note: note, date: date)
+        let method: String = paysByCard ? Entry.methodCard : Entry.methodCash
+        store.record(amount: amount, necessary: necessary, category: category, note: note, date: date, method: method)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         if reduceMotion {
             savedAmount = amount

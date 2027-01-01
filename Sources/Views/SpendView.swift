@@ -1,5 +1,5 @@
 // 角色：支出頁（v6）。舊的「分類」「分析」兩頁合在這裡。
-// 上面一個切換：「本月」看各分類由大到小的長條（可選月份）；「近三個月」看各分類並排（快照有 recent3 就用，沒有就看三個月合計）；「固定扣款」整頁是固定扣款清單（FixedChargesView）。
+// 上面一個切換：「本月」看各分類由大到小的長條（可選月份，有明細的分類整列可點進分類明細）；「近三個月」看各分類並排（快照有 recent3 就用，沒有就看三個月合計）；「固定扣款」整頁是固定扣款清單（FixedChargesView）。
 import SwiftUI
 import Charts
 
@@ -7,12 +7,16 @@ struct SpendView: View {
     let snapshot: Snapshot
     /// 手機上的記帳，只用來標示「支出合計」沒算進去的部分
     let entries: [Entry]
+    /// 只交給分類明細頁：它要跟著記帳與重讀即時更新
+    let store: FolderStore
 
     /// 0 本月／1 近三個月／2 固定扣款。由外層保管，事項頁才能直接帶到固定扣款
     @Binding var mode: Int
     /// 事項頁每帶過來一次就加一；變了就捲回最上面（只看 mode 不夠：原本就停在固定扣款時不會變）
     let jump: Int
     @State private var selectedMonth: String = ""
+    /// 正在看哪個分類的明細；nil ＝ 沒有
+    @State private var selected: CategorySelection? = nil
 
     private var monthKeys: [String] {
         snapshot.months.map { (m: Snapshot.MonthBlock) -> String in m.month }.reversed()
@@ -44,10 +48,14 @@ struct SpendView: View {
             }
             .background(Theme.bg.ignoresSafeArea())
             .modifier(SolidNavigationBar())
+            .navigationDestination(item: $selected) { (selection: CategorySelection) in
+                CategoryDetailView(store: store, selection: selection)
+            }
             .onAppear {
                 if selectedMonth.isEmpty { selectedMonth = snapshot.thisMonth?.month ?? "" }
             }
             .onChange(of: jump) { (_: Int, _: Int) in
+                selected = nil
                 proxy.scrollTo(SpendView.topID, anchor: .top)
             }
         }
@@ -115,13 +123,20 @@ struct SpendView: View {
             .frame(minHeight: 44)
             if let month = activeMonth {
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("支出合計").foregroundStyle(Theme.text)
-                        Spacer()
-                        Text(Formats.money(month.spending))
-                            .font(.title3.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(Theme.text)
-                            .contentTransition(.numericText())
+                    // 一行放不下（320 寬配大字級）就改兩行，金額才不會從數字中間斷開
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            Text("支出合計").foregroundStyle(Theme.text).fixedSize()
+                            Spacer()
+                            spendingTotal(month.spending).fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("支出合計").foregroundStyle(Theme.text)
+                            HStack {
+                                Spacer(minLength: 0)
+                                spendingTotal(month.spending)
+                            }
+                        }
                     }
                     if month.month == snapshot.thisMonth?.month,
                        let note = UnsyncedEntries.excludedNote(snapshot: snapshot, entries: entries, month: month.month) {
@@ -137,37 +152,117 @@ struct SpendView: View {
         }
         .listRowBackground(Theme.card)
 
-        Section("各項支出") {
+        Section {
             if sortedCategories.isEmpty {
                 Text("尚無支出紀錄").foregroundStyle(Theme.text2)
             } else {
                 let total: Double = activeMonth?.spending ?? 0
                 ForEach(sortedCategories) { (item: Snapshot.CategoryAmount) in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(Formats.category(item.name)).foregroundStyle(Theme.text)
-                            if item.necessary {
-                                Text("必要").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text2)
-                                    .padding(.horizontal, 6).padding(.vertical, 1)
-                                    .overlay(Capsule().stroke(Theme.line, lineWidth: 1))
-                            }
-                            Spacer()
-                            Text(Formats.money(item.amount)).monospacedDigit().foregroundStyle(Theme.text)
-                            if let pct = item.pct {
-                                Text(Formats.percent(pct, amount: item.amount))
-                                    .font(.footnote.monospacedDigit())
-                                    .foregroundStyle(Theme.text2)
-                                    .frame(minWidth: 40, alignment: .trailing)
-                            }
-                        }
-                        AnimatedBar(ratio: share(item, total: total), color: Theme.accent.opacity(item.necessary ? 0.55 : 1))
-                    }
-                    .padding(.vertical, 4)
-                    .accessibilityElement(children: .combine)
+                    categoryEntry(item, total: total)
                 }
+            }
+        } header: {
+            Text("各項支出")
+        } footer: {
+            if let month = activeMonth, !sortedCategories.isEmpty,
+               month.daily.allSatisfy({ (day: Snapshot.DaySpending) -> Bool in day.items.isEmpty }) {
+                Text("僅提供近三個月明細")
             }
         }
         .listRowBackground(Theme.card)
+    }
+
+    /// 有明細（或手機記帳）的分類整列是按鈕；沒有的只是一列資料
+    @ViewBuilder
+    private func categoryEntry(_ item: Snapshot.CategoryAmount, total: Double) -> some View {
+        let monthKey: String = activeMonth?.month ?? ""
+        let detail: CategoryDetail = CategoryDetail.make(snapshot: snapshot, entries: entries, month: monthKey, category: item.name)
+        if detail.hasAny {
+            Button(action: { selected = CategorySelection(month: monthKey, category: Formats.category(item.name)) }) {
+                categoryRow(item, total: total, detail: detail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle(scale: 0.98))
+            .accessibilityHint("開啟明細")
+        } else {
+            categoryRow(item, total: total, detail: nil)
+                .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func categoryRow(_ item: Snapshot.CategoryAmount, total: Double, detail: CategoryDetail?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            // 大字級配七位數金額時一行放不下，改成兩行，金額才不會從數字中間斷開
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    categoryName(item)
+                    Spacer()
+                    // 不固定寬度的話，短金額也會被縮小
+                    categoryFigures(item).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    categoryName(item)
+                    HStack {
+                        Spacer(minLength: 0)
+                        categoryFigures(item)
+                    }
+                }
+            }
+            AnimatedBar(ratio: share(item, total: total), color: Theme.accent.opacity(item.necessary ? 0.55 : 1))
+            if let detail = detail {
+                HStack(spacing: 8) {
+                    Text(detail.countText)
+                        .font(.footnote.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Theme.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    HStack(spacing: 4) {
+                        Text("明細")
+                        Image(systemName: "chevron.right").accessibilityHidden(true)
+                    }
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(Theme.accent)
+                    .fixedSize()
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func spendingTotal(_ value: Double) -> some View {
+        Text(Formats.money(value))
+            .font(.title3.weight(.semibold).monospacedDigit())
+            .foregroundStyle(Theme.text)
+            .contentTransition(.numericText())
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+    }
+
+    private func categoryName(_ item: Snapshot.CategoryAmount) -> some View {
+        HStack {
+            Text(Formats.category(item.name)).foregroundStyle(Theme.text)
+            if item.necessary {
+                Text("必要").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text2)
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .overlay(Capsule().stroke(Theme.line, lineWidth: 1))
+            }
+        }
+        .lineLimit(1)
+    }
+
+    private func categoryFigures(_ item: Snapshot.CategoryAmount) -> some View {
+        HStack {
+            Text(Formats.money(item.amount)).monospacedDigit().foregroundStyle(Theme.text)
+                .minimumScaleFactor(0.6)
+            if let pct = item.pct {
+                Text(Formats.percent(pct, amount: item.amount))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(Theme.text2)
+                    .frame(minWidth: 40, alignment: .trailing)
+            }
+        }
+        .lineLimit(1)
     }
 
     /// 長條寬度＝該類占比；快照沒給占比就用 金額÷支出合計

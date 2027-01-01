@@ -309,10 +309,12 @@ struct Snapshot: Decodable {
         let kind: String
         /// 帳戶顯示名
         let account: String?
+        /// 地點（街道）；缺欄位、型別不對或空字串都是 nil
+        let place: String?
 
         var isFixed: Bool { kind == "fixed" }
 
-        enum CodingKeys: String, CodingKey { case time, title, amount, category, kind, account }
+        enum CodingKeys: String, CodingKey { case time, title, amount, category, kind, account, place }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -322,6 +324,8 @@ struct Snapshot: Decodable {
             time = c.lenient(String.self, .time)
             category = c.lenient(String.self, .category)
             account = c.lenient(String.self, .account)
+            let street: String = (c.lenient(String.self, .place) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            place = street.isEmpty ? nil : street
         }
     }
 

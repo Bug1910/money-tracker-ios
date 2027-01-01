@@ -273,7 +273,7 @@ final class FolderStore: ObservableObject {
 
     /// 記一筆。立刻回傳（畫面可以馬上顯示成功）；寫雲端資料夾在背景做，失敗會留在佇列等下次。
     @discardableResult
-    func record(amount: Int, necessary: Bool, category: String, note: String, date: Date) -> Entry {
+    func record(amount: Int, necessary: Bool, category: String, note: String, date: Date, method: String) -> Entry {
         let now = Date()
         let entry = Entry(
             id: UUID().uuidString,
@@ -283,7 +283,8 @@ final class FolderStore: ObservableObject {
             createdAt: Formats.stampString(now),
             matched: false,
             category: category,
-            note: note
+            note: note,
+            method: method
         )
         pending.append(entry)
         FolderStore.savePending(pending)
@@ -322,7 +323,8 @@ final class FolderStore: ObservableObject {
             merchant: merchant,
             place: place,
             card: card,
-            source: Entry.applePaySource
+            source: Entry.applePaySource,
+            method: Entry.methodCard
         )
         pending.append(entry)
         if !FolderStore.savePending(pending) {

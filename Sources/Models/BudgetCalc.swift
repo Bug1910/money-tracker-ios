@@ -18,13 +18,18 @@ struct UnsyncedEntries {
     let other: Double
     /// 其中「今天」記的合計（已含在 necessary／other 裡，不重複加）
     let today: Double
+    /// 其中刷卡的合計（同樣已含在 necessary／other 裡）
+    let card: Double
     var all: Double { necessary + other }
+    /// 現金付掉、已經不在存款裡的部分
+    var cash: Double { all - card }
 
     static func make(snapshot: Snapshot, entries: [Entry], now: Date = Date()) -> UnsyncedEntries {
         let monthKey: String = snapshot.currentMonth ?? ""
         var other: Double = 0
         var necessary: Double = 0
         var today: Double = 0
+        var card: Double = 0
         let todayKey: String = Formats.dayString(now)
         for entry in entries {
             // 退款（負數）只列在清單，不計算：電腦端不收，銀行退款入帳時才反映
@@ -33,13 +38,14 @@ struct UnsyncedEntries {
             // 今天記的一律算（現金今天就出去了），其他日期只算快照當月
             if !monthKey.isEmpty && !entry.date.hasPrefix(monthKey) && !isToday { continue }
             if isToday { today += entry.amount }
+            if entry.isCardPayment { card += entry.amount }
             if entry.necessary {
                 necessary += entry.amount
             } else {
                 other += entry.amount
             }
         }
-        return UnsyncedEntries(necessary: necessary, other: other, today: today)
+        return UnsyncedEntries(necessary: necessary, other: other, today: today, card: card)
     }
 
     /// 支出合計與支出分布只有電腦端帳本的數字；回傳「未含手機記帳 N 筆　金額」，該月（"yyyy-MM"）沒有未配對記帳就是 nil
@@ -221,9 +227,9 @@ enum HomeCalc {
               let deposit = holdings.depositTotal,
               let cardDue = holdings.cardDue,
               let afterCards = holdings.afterCards else { return nil }
-        // 手機剛記的錢兩邊都扣，算式「存款合計 − 信用卡應繳」才會等於扣卡後餘額
-        let unsynced: Double = UnsyncedEntries.make(snapshot: snapshot, entries: entries).all
-        return HomeBalancePair(deposit: deposit - unsynced, cardDue: cardDue, afterCards: afterCards - unsynced)
+        // 現金扣存款、刷卡加在應繳；兩種都讓扣卡後餘額變少，「存款合計 − 信用卡應繳」仍等於扣卡後餘額
+        let unsynced: UnsyncedEntries = UnsyncedEntries.make(snapshot: snapshot, entries: entries)
+        return HomeBalancePair(deposit: deposit - unsynced.cash, cardDue: cardDue + unsynced.card, afterCards: afterCards - unsynced.all)
     }
 
     /// 下一個里程碑＝比已存金額大的下一個 5,000 倍數，最多到目標金額；已達目標是 nil
@@ -398,10 +404,12 @@ struct DayDetailRow: Identifiable {
     let amount: Double
     let category: String?
     let account: String?
+    /// 電腦端明細的地點；手機記帳的地點已經在 account 那段文字裡
+    var place: String? = nil
 
-    /// "分類・帳戶"；兩者都沒有是 nil
+    /// "分類・帳戶・地點"；都沒有是 nil
     var subtitle: String? {
-        let parts: [String] = [category, account].compactMap { (text: String?) -> String? in text }
+        let parts: [String] = [category, account, place].compactMap { (text: String?) -> String? in text }
         return parts.isEmpty ? nil : parts.joined(separator: "・")
     }
 }
@@ -436,7 +444,7 @@ struct DayDetail {
             if category == item.title || category == Formats.category(item.title) { category = nil }
             var account: String? = nil
             if let raw = item.account, !raw.isEmpty { account = raw }
-            let row = DayDetailRow(id: "bank-\(index)", time: clock(item.time), title: item.title.isEmpty ? "—" : item.title, amount: item.amount, category: category, account: account)
+            let row = DayDetailRow(id: "bank-\(index)", time: clock(item.time), title: item.title.isEmpty ? "—" : item.title, amount: item.amount, category: category, account: account, place: item.place)
             if item.isFixed {
                 fixed.append(row)
             } else {
@@ -469,7 +477,7 @@ struct DayDetail {
     }
 
     /// 補成兩位數的 "HH:mm"，字串排序才會等於時間順序；格式不對是 nil
-    private static func clock(_ raw: String?) -> String? {
+    static func clock(_ raw: String?) -> String? {
         let parts: [Substring] = (raw ?? "").split(separator: ":")
         guard parts.count >= 2, let hour = Int(parts[0]), let minute = Int(parts[1]),
               (0...23).contains(hour), (0...59).contains(minute) else { return nil }

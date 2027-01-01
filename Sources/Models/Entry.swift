@@ -18,9 +18,23 @@ struct Entry: Identifiable {
     var card: String = ""
     /// "applepay"＝捷徑動作記的；手動記帳是空字串
     var source: String = ""
+    /// "cash"／"card"；空字串＝舊資料沒有這欄，一律當現金
+    var method: String = ""
 
+    static let methodCash: String = "cash"
+    static let methodCard: String = "card"
     static let applePaySource: String = "applepay"
     var isApplePay: Bool { return source == Entry.applePaySource }
+    /// 刷卡的錢還沒離開存款，要算進信用卡應繳。早期的感應付款沒有 method，靠 source 認
+    var isCardPayment: Bool { return isApplePay || method == Entry.methodCard }
+
+    /// 清單上的付款小標；舊資料沒有付款方式是 nil
+    var methodLabel: String? {
+        if isApplePay { return "感應付款" }
+        if method == Entry.methodCard { return "刷卡" }
+        if method == Entry.methodCash { return "現金" }
+        return nil
+    }
 
     /// 清單副標："地點・卡片"，金額 0 或負數另外註明；都沒有是 nil
     var detailLine: String? {
@@ -56,6 +70,7 @@ struct Entry: Identifiable {
         if !place.isEmpty { dict["place"] = place }
         if !card.isEmpty { dict["card"] = card }
         if !source.isEmpty { dict["source"] = source }
+        if !method.isEmpty { dict["method"] = method }
         return dict
     }
 
@@ -75,7 +90,8 @@ struct Entry: Identifiable {
             merchant: (dict["merchant"] as? String) ?? "",
             place: (dict["place"] as? String) ?? "",
             card: (dict["card"] as? String) ?? "",
-            source: (dict["source"] as? String) ?? ""
+            source: (dict["source"] as? String) ?? "",
+            method: (dict["method"] as? String) ?? ""
         )
     }
 }
