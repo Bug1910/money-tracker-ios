@@ -82,6 +82,9 @@ enum AppLog {
             case 2: return "請選擇 entries.json"
             case 3: return "請選擇 snapshot.json"
             case 4: return "找不到記帳檔或尚未下載完成"
+            case 5: return "請選擇 merchant_names.json"
+            case 6: return "店名檔格式錯誤"
+            case 7: return "找不到店名檔或尚未下載完成"
             default: break
             }
         }

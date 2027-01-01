@@ -1,7 +1,7 @@
 // 角色：設定頁（第四個分頁）。管：選資料來源、看資料更新時間、補寫還沒進雲端的記帳、版本、App 記錄。
-// 資料來源兩種（v7）：選一個資料夾，或分別選資料檔（snapshot.json）與記帳檔（entries.json）。
+// 資料來源兩種（v7）：選一個資料夾，或分別選資料檔（snapshot.json）、記帳檔（entries.json）與店名檔（merchant_names.json，v21）。
 // 有些雲端硬碟在系統選擇器裡不提供選資料夾（顯示成灰色），所以多了選檔案這條路。
-// 三個選擇器各掛在自己的按鈕上：同一個畫面元件掛多個選擇器時只有最後一個會生效。
+// 每個選擇器各掛在自己的按鈕上：同一個畫面元件掛多個選擇器時只有最後一個會生效。
 // 紀錄與系統錯誤原文預設收合：平常只看一般說明，實機除錯時展開「詳細資訊」。
 import SwiftUI
 import UniformTypeIdentifiers
@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var pickingFolder = false
     @State private var pickingSnapshot = false
     @State private var pickingEntries = false
+    @State private var pickingNames = false
     @State private var logLines: [String] = []
     @State private var showLog = false
     @State private var showLogDetail = false
@@ -49,6 +50,7 @@ struct SettingsView: View {
                     LabeledContent(store.fileMode ? "資料檔" : "位置", value: store.folderName ?? "未選擇")
                     if store.fileMode {
                         LabeledContent("記帳檔", value: store.entriesFileName ?? "未選擇")
+                        LabeledContent("店名檔", value: store.namesFileName ?? "未選擇")
                     }
                     Button((store.folderName == nil || store.fileMode) ? "選擇資料夾" : "變更資料夾") { pickingFolder = true }
                         .frame(minHeight: 44)
@@ -66,11 +68,16 @@ struct SettingsView: View {
                             .fileImporter(isPresented: $pickingEntries, allowedContentTypes: [UTType.json, UTType.data], allowsMultipleSelection: false) { (result: Result<[URL], Error>) in
                                 handlePick(result, use: { (url: URL) -> Void in store.setEntriesFile(url) })
                             }
+                        Button("選擇店名檔") { pickingNames = true }
+                            .frame(minHeight: 44)
+                            .fileImporter(isPresented: $pickingNames, allowedContentTypes: [UTType.json, UTType.data], allowsMultipleSelection: false) { (result: Result<[URL], Error>) in
+                                handlePick(result, use: { (url: URL) -> Void in store.setNamesFile(url) })
+                            }
                     }
                 } header: {
                     Text("資料來源")
                 } footer: {
-                    Text("雲端硬碟資料夾無法選擇時，分別選擇資料檔 snapshot.json 與記帳檔 entries.json")
+                    Text("雲端硬碟資料夾無法選擇時，分別選擇資料檔 snapshot.json、記帳檔 entries.json 與店名檔 merchant_names.json")
                 }
                 .listRowBackground(Theme.card)
 

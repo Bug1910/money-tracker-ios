@@ -24,6 +24,10 @@ struct CategoryDetailRow: Identifiable {
     /// 支出為正、退款為負
     let amount: Double
     let isFixed: Bool
+    /// 帳單名稱原文；沒有就不可命名
+    let titleRaw: String?
+    let canName: Bool
+    let isNamed: Bool
 }
 
 struct CategoryDetail {
@@ -60,7 +64,7 @@ struct CategoryDetail {
         return "\(rows.count) 筆・另有 \(awaitingCount) 筆待對帳"
     }
 
-    static func make(snapshot: Snapshot, entries: [Entry], month: String, category: String) -> CategoryDetail {
+    static func make(snapshot: Snapshot, entries: [Entry], month: String, category: String, names: [String: MerchantName]) -> CategoryDetail {
         let name: String = Formats.category(category)
         var amount: Double? = nil
         var rows: [CategoryDetailRow] = []
@@ -74,13 +78,14 @@ struct CategoryDetail {
                 for (index, item) in day.items.enumerated() where Formats.category(item.category ?? "") == name {
                     var account: String? = nil
                     if let raw = item.account, !raw.isEmpty { account = raw }
-                    var title: String = item.title
-                    // 電腦端沒有店名時標題是分類名，整頁都同一個字，改用帳戶名
-                    if title.isEmpty || Formats.category(title) == name {
+                    let shop: MerchantTitle = MerchantNames.resolve(item, names: names)
+                    var title: String = shop.title
+                    // 電腦端沒有店名時標題是分類名，整頁都同一個字，改用帳戶名（自己命名的照顯示）
+                    if !shop.isNamed && (title.isEmpty || Formats.category(title) == name) {
                         title = account ?? "—"
                         account = nil
                     }
-                    rows.append(CategoryDetailRow(id: day.date + "-" + String(index), date: day.date, time: DayDetail.clock(item.time), title: title, account: account, place: item.place, amount: item.amount, isFixed: item.isFixed))
+                    rows.append(CategoryDetailRow(id: day.date + "-" + String(index), date: day.date, time: DayDetail.clock(item.time), title: title, account: account, place: item.place, amount: item.amount, isFixed: item.isFixed, titleRaw: shop.raw, canName: shop.canName, isNamed: shop.isNamed))
                 }
             }
         }

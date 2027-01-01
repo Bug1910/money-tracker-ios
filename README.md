@@ -3,7 +3,9 @@
 一個只給自己用的記帳 App。電腦端程式把帳本算成 `snapshot.json`，放在雲端硬碟資料夾；
 手機 App 讀它、顯示數字，並把手動記帳寫進同資料夾的 `entries.json`，電腦端再配對進帳本。
 
-## 它在做什麼（v20，2027-01-01）
+## 它在做什麼（v21，2027-01-01）
+
+v21 更新：店名命名。明細裡電腦端認不出的筆可點一下自己打店名，同一家店自動套用（新檔 `MerchantNames.swift` 是「帳單名稱 → 店名」的名冊，`MerchantNameSheet.swift` 是編輯畫面）；對照寫進同資料夾的 `merchant_names.json` 給電腦端讀。
 
 v20 更新：支出頁「本月」的分類可點進去看該月每一筆（新檔 `CategoryDetail.swift` 負責挑出並排好該分類的資料、`CategoryDetailView.swift` 負責畫面）；記帳時可選「現金｜刷卡」，刷卡的筆算進信用卡應繳、不扣存款合計。
 
@@ -20,7 +22,7 @@ v12 更新：首頁最大的數字改成「目前餘額」，下面的小字點�
 
 記帳＝只打金額：按「記帳」→ 大數字鍵盤輸入金額（例如 12,345）→ 按「儲存」（兩步）。分類、日期、備註、必要支出是數字鍵上方的四顆按鈕，要補才點。
 存下去先進手機本機佇列，再補寫雲端資料夾的 `entries.json`（寫不進去也不會丟，之後自動補）。
-App 只寫 `entries.json`，**絕不改 `snapshot.json`**。
+App 只寫 `entries.json` 與 `merchant_names.json`，**絕不改 `snapshot.json`**。
 
 ## 資料不在這裡
 
@@ -45,6 +47,8 @@ App 只寫 `entries.json`，**絕不改 `snapshot.json`**。
 | `Sources/Views/HomeView.swift` | 首頁 |
 | `Sources/Models/CategoryDetail.swift` | 分類明細的整理員：挑出某月某分類的每一筆與尚未配對的手機記帳（只讀不寫） |
 | `Sources/Views/CategoryDetailView.swift` | 分類明細頁（合計、日期方塊清單、手機記帳） |
+| `Sources/Models/MerchantNames.swift` | 店名名冊：帳單名稱對到自己打的店名，含合併規則、輸入檢查、手機本機存檔 |
+| `Sources/Views/MerchantNameSheet.swift` | 命名膠囊與編輯店名的底部面板 |
 | `Sources/Views/SpendView.swift` | 支出頁（本月／近三個月圖表、固定扣款切換） |
 | `Sources/Views/RecentEntriesView.swift` | 首頁「今日記帳」列、記帳紀錄面板（左滑刪除、復原） |
 | `Sources/Views/FixedChargesView.swift` | 固定扣款清單（支出頁第三個切換） |

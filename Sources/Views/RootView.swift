@@ -48,6 +48,8 @@ struct RootView: View {
                     .tabItem { Label("設定", systemImage: "gearshape") }
                     .tag(AppTab.settings)
             }
+            // 浮在清單上方：清單捲到哪裡都看得到，也不推擠版面
+            .overlay(alignment: .bottom) { nameToast }
             bottomBar
         }
         .background(Theme.bg.ignoresSafeArea())
@@ -73,6 +75,8 @@ struct RootView: View {
             if newPhase == .active {
                 if store.folderName == nil { store.restoreSource() }
                 store.flushPending()
+                // 一分鐘內不重讀快照，店名檔仍要讀一次
+                store.syncMerchantNames()
                 if store.folderName != nil && !store.busy {
                     if let at = store.readAt {
                         if Date().timeIntervalSince(at) > 60 { store.reload() }
@@ -88,6 +92,31 @@ struct RootView: View {
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
                 store.lastRemoved = nil
             }
+        }
+    }
+
+    @ViewBuilder
+    private var nameToast: some View {
+        if let toast = store.nameToast {
+            Text(toast.text)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(Theme.text)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(Theme.side, in: Capsule())
+                .overlay(Capsule().stroke(Theme.sideEdge, lineWidth: 1))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+                .task(id: toast.id) {
+                    AccessibilityNotification.Announcement(toast.text).post()
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    // 被下一則提示取代時這個工作會被取消，不可把新的那則收掉
+                    if !Task.isCancelled { store.nameToast = nil }
+                }
         }
     }
 

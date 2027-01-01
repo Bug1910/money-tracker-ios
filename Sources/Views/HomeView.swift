@@ -112,6 +112,8 @@ struct HomeView: View {
                         .modifier(HomeRise(delay: 0.15))
                 }
                 HomeSpendSection(
+                    store: store,
+                    snapshot: snapshot,
                     series: SpendSeries.make(snapshot: snapshot, entries: shownEntries),
                     buckets: buckets,
                     monthTotal: spendMonthTotal,

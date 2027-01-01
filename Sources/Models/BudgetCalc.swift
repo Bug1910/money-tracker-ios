@@ -406,6 +406,10 @@ struct DayDetailRow: Identifiable {
     let account: String?
     /// 電腦端明細的地點；手機記帳的地點已經在 account 那段文字裡
     var place: String? = nil
+    /// 帳單名稱原文；手機記帳沒有
+    var titleRaw: String? = nil
+    var canName: Bool = false
+    var isNamed: Bool = false
 
     /// "分類・帳戶・地點"；都沒有是 nil
     var subtitle: String? {
@@ -433,18 +437,19 @@ struct DayDetail {
         return DayDetail(living: first, fixed: second)
     }
 
-    /// items＝快照那天的明細；phone＝同一天的手機未配對記帳
-    static func make(items: [Snapshot.DayItem], phone: [Entry]) -> DayDetail {
+    /// items＝快照那天的明細；phone＝同一天的手機未配對記帳；names＝使用者命名的店名
+    static func make(items: [Snapshot.DayItem], phone: [Entry], names: [String: MerchantName]) -> DayDetail {
         var living: [DayDetailRow] = []
         var fixed: [DayDetailRow] = []
         for (index, item) in items.enumerated() {
             var category: String? = nil
             if let raw = item.category, !raw.isEmpty { category = Formats.category(raw) }
+            let shop: MerchantTitle = MerchantNames.resolve(item, names: names)
             // 電腦端沒有店名時會把標題填成分類名，副標就不再重複寫一次
-            if category == item.title || category == Formats.category(item.title) { category = nil }
+            if !shop.isNamed && (category == shop.title || category == Formats.category(shop.title)) { category = nil }
             var account: String? = nil
             if let raw = item.account, !raw.isEmpty { account = raw }
-            let row = DayDetailRow(id: "bank-\(index)", time: clock(item.time), title: item.title.isEmpty ? "—" : item.title, amount: item.amount, category: category, account: account, place: item.place)
+            let row = DayDetailRow(id: "bank-\(index)", time: clock(item.time), title: shop.title.isEmpty ? "—" : shop.title, amount: item.amount, category: category, account: account, place: item.place, titleRaw: shop.raw, canName: shop.canName, isNamed: shop.isNamed)
             if item.isFixed {
                 fixed.append(row)
             } else {
@@ -583,9 +588,9 @@ struct SpendSeries {
     }
 
     /// 某天的明細，併入當天的手機未配對記帳
-    func detail(on date: Date) -> DayDetail {
+    func detail(on date: Date, names: [String: MerchantName]) -> DayDetail {
         let key: String = Formats.dayString(date)
-        return DayDetail.make(items: items[key] ?? [], phone: phoneEntries[key] ?? [])
+        return DayDetail.make(items: items[key] ?? [], phone: phoneEntries[key] ?? [], names: names)
     }
 
     /// back＝往回幾天，0 是今天

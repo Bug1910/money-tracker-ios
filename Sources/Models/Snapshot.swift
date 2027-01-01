@@ -311,10 +311,21 @@ struct Snapshot: Decodable {
         let account: String?
         /// 地點（街道）；缺欄位、型別不對或空字串都是 nil
         let place: String?
+        /// 卡片帳單名稱原文（含付款管道字頭），命名店名用的鍵；缺欄位、型別不對或空白都是 nil
+        let titleRaw: String?
+        /// false ＝ 電腦端認不出這家店；其餘情況一律 true
+        let titleKnown: Bool
+        /// "alias" ＝ 標題已經是使用者命名的店名
+        let titleSource: String?
 
         var isFixed: Bool { kind == "fixed" }
 
-        enum CodingKeys: String, CodingKey { case time, title, amount, category, kind, account, place }
+        enum CodingKeys: String, CodingKey {
+            case time, title, amount, category, kind, account, place
+            case titleRaw = "title_raw"
+            case titleKnown = "title_known"
+            case titleSource = "title_source"
+        }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -326,6 +337,11 @@ struct Snapshot: Decodable {
             account = c.lenient(String.self, .account)
             let street: String = (c.lenient(String.self, .place) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             place = street.isEmpty ? nil : street
+            // 不改動原字串：它要跟店名檔的 raw 一字不差
+            let raw: String = c.lenient(String.self, .titleRaw) ?? ""
+            titleRaw = raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : raw
+            titleKnown = c.lenient(Bool.self, .titleKnown) ?? true
+            titleSource = c.lenient(String.self, .titleSource)
         }
     }
 

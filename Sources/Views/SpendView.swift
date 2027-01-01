@@ -176,7 +176,7 @@ struct SpendView: View {
     @ViewBuilder
     private func categoryEntry(_ item: Snapshot.CategoryAmount, total: Double) -> some View {
         let monthKey: String = activeMonth?.month ?? ""
-        let detail: CategoryDetail = CategoryDetail.make(snapshot: snapshot, entries: entries, month: monthKey, category: item.name)
+        let detail: CategoryDetail = CategoryDetail.make(snapshot: snapshot, entries: entries, month: monthKey, category: item.name, names: store.merchantNames)
         if detail.hasAny {
             Button(action: { selected = CategorySelection(month: monthKey, category: Formats.category(item.name)) }) {
                 categoryRow(item, total: total, detail: detail)

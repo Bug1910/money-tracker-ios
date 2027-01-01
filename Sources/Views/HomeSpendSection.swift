@@ -5,6 +5,9 @@
 import SwiftUI
 
 struct HomeSpendSection: View {
+    /// 命名的店名存在這裡，改了畫面要跟著換
+    @ObservedObject var store: FolderStore
+    let snapshot: Snapshot
     let series: SpendSeries
     /// 單月：金額大到小，第四名以後併成的那一類在最後
     let buckets: [HomeSpendBucket]
@@ -25,6 +28,8 @@ struct HomeSpendSection: View {
     @State private var dayBack: Int = 0
     /// 當日明細超過上限時是否全部列出；換日後收回
     @State private var showsAllItems: Bool = false
+    /// 正在命名的那一家
+    @State private var naming: MerchantNameTarget? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 18
@@ -58,6 +63,9 @@ struct HomeSpendSection: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: dayBack) { (_: Int, _: Int) in showsAllItems = false }
+        .sheet(item: $naming) { (target: MerchantNameTarget) in
+            MerchantNameSheet(store: store, target: target, sameCount: snapshot.itemCount(raw: target.raw))
+        }
     }
 
     // MARK: - 標題與頁籤
@@ -215,7 +223,7 @@ struct HomeSpendSection: View {
         .padding(.top, 6)
         .accessibilityElement(children: .combine)
 
-        detailBlock(series.detail(on: figures.date))
+        detailBlock(series.detail(on: figures.date, names: store.merchantNames))
     }
 
     // MARK: - 當日明細
@@ -274,8 +282,27 @@ struct HomeSpendSection: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    /// 左時間、中店名與分類帳戶、右金額；大字級改直排
+    /// 可命名的列整列可點；其餘照舊
+    @ViewBuilder
     private func detailRow(_ row: DayDetailRow, hasTime: Bool) -> some View {
+        if row.canName, let raw = row.titleRaw {
+            Button(action: { naming = MerchantNameTarget(raw: raw) }) {
+                detailContent(row, hasTime: hasTime)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle(scale: 0.98))
+            .accessibilityLabel(spokenRow(row) + (row.isNamed ? "，已命名" : "，可命名"))
+            .accessibilityHint("編輯店名")
+        } else {
+            detailContent(row, hasTime: hasTime)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spokenRow(row))
+        }
+    }
+
+    /// 左時間、中店名與分類帳戶、右金額；大字級改直排
+    private func detailContent(_ row: DayDetailRow, hasTime: Bool) -> some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 2) {
@@ -298,8 +325,6 @@ struct HomeSpendSection: View {
                 }
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenRow(row))
     }
 
     private func detailTime(_ text: String) -> some View {
@@ -312,14 +337,33 @@ struct HomeSpendSection: View {
     }
 
     private func detailLabels(_ row: DayDetailRow) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            // 店名不限行數：大字級窄畫面限兩行會被截掉
-            Text(row.title)
-                .font(.system(size: captionSize, weight: .semibold))
-                .foregroundStyle(Theme.text)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-            if let text = row.subtitle {
+        let oneLine: Bool = row.canName && !row.isNamed && row.title.allSatisfy { (c: Character) -> Bool in c.isASCII }
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                // 店名不限行數：大字級窄畫面限兩行會被截掉。
+                // 例外是還沒命名的帳單原文（長英文會從字中間斷開）：一行加刪節號，點開看全部
+                Text(row.title)
+                    .font(.system(size: captionSize, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(oneLine ? 1 : nil)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
+                if row.isNamed { NamedMark() }
+            }
+            if row.canName && !row.isNamed {
+                // 放不下一行時膠囊換到下一行
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        if let text = row.subtitle { note(text).lineLimit(1) }
+                        NamePill()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let text = row.subtitle { note(text) }
+                        NamePill()
+                    }
+                }
+            } else if let text = row.subtitle {
                 note(text)
             }
         }

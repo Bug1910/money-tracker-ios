@@ -8,6 +8,8 @@
 // 4. 刪除／復原：只動「還沒被電腦配對」的筆；寫入全部排在同一條序列佇列，不會互相踩。
 // 5. 資料來源兩種（v7）：資料夾模式（選一個資料夾）或檔案模式（snapshot.json 與 entries.json 各選一次）。
 //    實機發現有些雲端硬碟在選擇器裡不能選資料夾，所以加檔案模式；檔案模式下 App 不能自己在旁邊建新檔，entries.json 要電腦端先建好。
+// 6. 店名對照（v21）：使用者命名的店名先存手機，再併進雲端的 merchant_names.json；每次重新讀取時也讀回來併進本機。
+//    走另一條佇列，店名檔讀寫卡住或失敗都不影響快照與記帳。
 // 出錯時設定頁顯示一般說明；系統錯誤原文（domain／code／說明）收在「詳細資訊」，方便實機除錯。
 import Foundation
 
@@ -17,6 +19,10 @@ enum FolderError: LocalizedError {
     case wrongEntriesName
     case wrongSnapshotName
     case entriesMissing
+    case wrongNamesName
+    // 店名檔自己的錯誤，紀錄才不會指向記帳檔。新的 case 只能加在最後（AppLog.friendlyError 照順序對代碼）
+    case namesNotArray
+    case namesMissing
 
     var errorDescription: String? {
         switch self {
@@ -24,7 +30,10 @@ enum FolderError: LocalizedError {
         case .notArray: return "entries.json 格式錯誤，未寫入"
         case .wrongEntriesName: return "請選擇 entries.json 檔案"
         case .wrongSnapshotName: return "請選擇 snapshot.json 檔案"
+        case .wrongNamesName: return "請選擇 merchant_names.json 檔案"
         case .entriesMissing: return "記帳檔不存在或未下載完成，未寫入。請確認電腦端已建立 entries.json 並重新選擇"
+        case .namesNotArray: return "merchant_names.json 格式錯誤，未寫入"
+        case .namesMissing: return "店名檔不存在或未下載完成，未寫入。請確認電腦端已建立 merchant_names.json 並重新選擇"
         }
     }
 }
@@ -37,6 +46,8 @@ struct Source {
     let snapshotURL: URL
     /// 檔案模式還沒選記帳檔時是 nil（記帳先留在手機佇列）
     let entriesURL: URL?
+    /// 檔案模式還沒選店名檔時是 nil（店名只存在手機）
+    let namesURL: URL?
     let isFile: Bool
 
     var label: String {
@@ -62,6 +73,11 @@ final class FolderStore: ObservableObject {
     /// true ＝檔案模式（資料檔與記帳檔各選一次）
     @Published var fileMode = false
     @Published var entriesFileName: String?
+    @Published var namesFileName: String?
+    /// 帳單名稱 → 使用者命名的店名（含已取消的紀錄）
+    @Published var merchantNames: [String: MerchantName] = [:]
+    /// 儲存店名後畫面下方的短提示
+    @Published var nameToast: NameToast?
     @Published var snapshot: Snapshot?
     @Published var readAt: Date?
     /// entries.json 目前的內容
@@ -87,10 +103,16 @@ final class FolderStore: ObservableObject {
     /// 等補寫結束的人（捷徑動作要等寫完才能回報，不然系統可能中途暫停 App）
     private var flushWaiters: [() -> Void] = []
     private let lastCardPaymentKey = "lastCardPayment"
+    private let namesFileKey = "merchantNamesFileBookmark"
+    private let namesQueue = DispatchQueue(label: "app.folder.names", qos: .utility)
+    private var syncingNames = false
+    /// 同步進行中又有新的變更：結束後再跑一次
+    private var namesDirty = false
 
     init() {
         restoreSource()
         pending = FolderStore.loadPending()
+        merchantNames = MerchantNames.loadLocal()
     }
 
     /// 把上次選的資料來源接回來。捷徑動作在背景建立這份時，雲端硬碟可能還沒就緒，
@@ -100,6 +122,7 @@ final class FolderStore: ObservableObject {
             folderName = src.label
             fileMode = src.isFile
             entriesFileName = src.isFile ? src.entriesURL?.lastPathComponent : nil
+            namesFileName = src.isFile ? src.namesURL?.lastPathComponent : nil
         }
     }
 
@@ -125,8 +148,10 @@ final class FolderStore: ObservableObject {
             // 選了資料夾就回到資料夾模式，檔案模式記的兩個檔作廢
             UserDefaults.standard.removeObject(forKey: snapshotFileKey)
             UserDefaults.standard.removeObject(forKey: entriesFileKey)
+            UserDefaults.standard.removeObject(forKey: namesFileKey)
             fileMode = false
             entriesFileName = nil
+            namesFileName = nil
             folderName = url.lastPathComponent
             snapshot = nil
             readAt = nil
@@ -186,6 +211,27 @@ final class FolderStore: ObservableObject {
         if fileMode { reload() }
     }
 
+    /// 檔案模式：選店名檔（merchant_names.json，電腦端先建好）
+    func setNamesFile(_ url: URL) {
+        if url.lastPathComponent != "merchant_names.json" {
+            showError(FolderError.wrongNamesName)
+            return
+        }
+        let ok = url.startAccessingSecurityScopedResource()
+        defer { if ok { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            UserDefaults.standard.set(data, forKey: namesFileKey)
+            namesFileName = url.lastPathComponent
+            AppLog.write("選擇店名檔")
+            showInfo("已選擇店名檔")
+        } catch {
+            showError(error)
+            return
+        }
+        if fileMode { reload() }
+    }
+
     /// 把存起來的 bookmark 換回網址；沒存過回 nil
     private func resolveBookmark(_ key: String) throws -> URL? {
         guard let data = UserDefaults.standard.data(forKey: key) else {
@@ -215,9 +261,18 @@ final class FolderStore: ObservableObject {
                 AppLog.writeError("記帳檔位置失效", error)
                 entriesURL = nil
             }
+            var namesURL: URL? = nil
+            do {
+                namesURL = try resolveBookmark(namesFileKey)
+            } catch {
+                // 店名檔的位置壞了：店名只存手機，其他照常
+                AppLog.writeError("店名檔位置失效", error)
+                namesURL = nil
+            }
             var scoped: [URL] = [fileURL]
             if let e = entriesURL { scoped.append(e) }
-            return Source(scoped: scoped, snapshotURL: fileURL, entriesURL: entriesURL, isFile: true)
+            if let n = namesURL { scoped.append(n) }
+            return Source(scoped: scoped, snapshotURL: fileURL, entriesURL: entriesURL, namesURL: namesURL, isFile: true)
         }
         guard let folder = try resolveBookmark(bookmarkKey) else {
             throw FolderError.noFolder
@@ -226,6 +281,7 @@ final class FolderStore: ObservableObject {
             scoped: [folder],
             snapshotURL: folder.appendingPathComponent("snapshot.json"),
             entriesURL: folder.appendingPathComponent("entries.json"),
+            namesURL: folder.appendingPathComponent("merchant_names.json"),
             isFile: false
         )
     }
@@ -260,6 +316,7 @@ final class FolderStore: ObservableObject {
                 self.notice = "記帳檔暫時無法讀取，記帳將暫存於本機。"
             }
             self.flushPending()
+            self.syncMerchantNames()
         })
     }
 
@@ -494,6 +551,98 @@ final class FolderStore: ObservableObject {
         }
         AppLog.write("復原記帳 1 筆")
         flushPending()
+    }
+
+    // MARK: - 店名對照
+
+    struct NameToast: Equatable {
+        let id: UUID
+        let text: String
+    }
+
+    /// name 空字串＝取消命名。畫面立刻套用，雲端在背景寫
+    func setMerchantName(raw: String, name: String, sameCount: Int) {
+        let record = MerchantName(raw: raw, name: name, updatedAt: Formats.stampString(Date()), unsynced: true)
+        merchantNames[raw] = record
+        let saved: Bool = MerchantNames.saveLocal(merchantNames)
+        var text: String = name.isEmpty ? "已還原帳單名稱" : "已儲存"
+        if sameCount >= 2 { text += "・更名 \(sameCount) 筆" }
+        nameToast = NameToast(id: UUID(), text: saved ? text : "儲存未完成")
+        AppLog.write("店名已變更")
+        syncMerchantNames()
+    }
+
+    /// 讀雲端店名檔併進本機，並補寫雲端沒有的筆。任何失敗只記紀錄，下次再試
+    func syncMerchantNames() {
+        if syncingNames {
+            namesDirty = true
+            return
+        }
+        guard let src = try? resolveSource(), let url = src.namesURL else { return }
+        syncingNames = true
+        let local: [MerchantName] = Array(merchantNames.values)
+        let mustExist: Bool = src.isFile
+        namesQueue.async {
+            let started = src.begin()
+            let result = Result<[String: MerchantName], Error>(catching: { () throws -> [String: MerchantName] in
+                return try FolderStore.syncNamesFile(url, local: local, mustExist: mustExist)
+            })
+            Source.end(started)
+            DispatchQueue.main.async {
+                self.syncingNames = false
+                switch result {
+                case .success(let cloud):
+                    // 本機放後面：同步途中剛改的那筆不會被雲端舊值蓋掉
+                    var merged: [String: MerchantName] = MerchantNames.merge(cloud, Array(self.merchantNames.values))
+                    for (key, record) in merged {
+                        var updated: MerchantName = record
+                        updated.unsynced = MerchantNames.isMissing(record, in: cloud)
+                        merged[key] = updated
+                    }
+                    self.merchantNames = merged
+                    MerchantNames.saveLocal(merged)
+                case .failure(let error):
+                    AppLog.writeError("店名同步", error)
+                }
+                if self.namesDirty {
+                    self.namesDirty = false
+                    self.syncMerchantNames()
+                }
+            }
+        }
+    }
+
+    /// 回傳雲端檔最後的內容。檔案模式下檔案不存在或是 0 位元組不寫（updateEntriesFile 的 mustExist 擋掉）
+    static func syncNamesFile(_ url: URL, local: [MerchantName], mustExist: Bool) throws -> [String: MerchantName] {
+        var array: [Any] = []
+        do {
+            let data = try coordinatedRead(url)
+            if !data.isEmpty {
+                let object = try JSONSerialization.jsonObject(with: data, options: [])
+                guard let parsed = object as? [Any] else { throw FolderError.namesNotArray }
+                array = parsed
+            }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile && !mustExist {
+            // 資料夾模式還沒有店名檔：當成空的，有東西要寫時才建
+        }
+        let cloud: [String: MerchantName] = MerchantNames.records(array)
+        if !local.contains(where: { (record: MerchantName) -> Bool in MerchantNames.isMissing(record, in: cloud) }) {
+            return cloud
+        }
+        do {
+            try updateEntriesFile(url, mustExist: mustExist, transform: { (list: [Any]) -> [Any] in
+                return MerchantNames.apply(local, to: list)
+            })
+        } catch FolderError.entriesMissing {
+            // updateEntriesFile 是跟記帳共用的，丟出的是記帳檔的錯誤，這裡換成店名檔的
+            throw FolderError.namesMissing
+        } catch FolderError.notArray {
+            throw FolderError.namesNotArray
+        }
+        let data = try coordinatedRead(url)
+        let object = try JSONSerialization.jsonObject(with: data, options: [])
+        guard let written = object as? [Any] else { throw FolderError.namesNotArray }
+        return MerchantNames.records(written)
     }
 
     // MARK: - 共用
