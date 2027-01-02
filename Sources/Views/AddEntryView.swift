@@ -149,9 +149,12 @@ struct AddEntryView: View {
         let shown: String = digits.isEmpty ? "0" : Formats.money(Double(digits) ?? 0)
         return VStack(spacing: compact ? 0 : 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("$")
+                Text("NT$")
                     .font(.system(size: size * 0.5, weight: .medium, design: .rounded))
                     .foregroundStyle(Theme.text2)
+                    // 不可折行或縮短；放不下時縮的是後面的金額
+                    .lineLimit(1)
+                    .fixedSize()
                 Text(shown)
                     .font(.system(size: size, weight: .semibold, design: .rounded))
                     .monospacedDigit()
@@ -371,6 +374,8 @@ struct AddEntryView: View {
                 .padding(.vertical, compact ? 8 : 12)
         }
         .allowsHitTesting(savedAmount == nil)
+        // 「已記錄」之後數字鍵與儲存鈕整塊變淡，看得出不能再按
+        .opacity(savedAmount == nil ? 1 : 0.35)
     }
 
     private func categoryPanel(gap: CGFloat) -> some View {
@@ -552,7 +557,8 @@ struct AddEntryView: View {
             ScrollView { successContent(amount) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
+        // 底色往下多蓋 2pt：下面那排按鈕的框線有一半畫在按鈕範圍外
+        .background { Theme.bg.padding(.bottom, -2) }
         .transition(.opacity)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("已記錄 " + Formats.money(Double(amount)) + " 元")

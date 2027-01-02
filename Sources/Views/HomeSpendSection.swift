@@ -15,7 +15,7 @@ struct HomeSpendSection: View {
     /// "12 月"
     let monthLabel: String
     let hidesAmounts: Bool
-    /// 「未含手機記帳 N 筆　金額」；沒有就是 nil
+    /// 「未含 N 筆待對帳支出（金額）」；沒有就是 nil
     let phoneNote: String?
     /// "銀行更新 HH:MM"
     let updatedNote: String?
@@ -187,6 +187,7 @@ struct HomeSpendSection: View {
         let limit: Int = series.maxDaysBack
         let back: Int = min(max(dayBack, 0), limit)
         let figures: SpendDayFigures = series.day(back: back)
+        let detail: DayDetail = series.detail(on: figures.date, names: store.merchantNames)
         HStack(spacing: 4) {
             stepButton("chevron.left", label: "前一日", enabled: back < limit) { dayBack = back + 1 }
             Text(SpendDates.long(figures.date))
@@ -211,6 +212,14 @@ struct HomeSpendSection: View {
             } else if figures.phoneOnly {
                 note("僅含手機記帳")
             }
+            if figures.amount != nil && detail.missingCount > 0 {
+                // 一行放不下只在「，」後換行
+                let missing: String = "金額待補 \(detail.missingCount) 筆，未計入合計"
+                ViewThatFits(in: .horizontal) {
+                    note(missing).lineLimit(1)
+                    note(missing.replacingOccurrences(of: "，", with: "，\n"))
+                }
+            }
             if let extra = figures.fixedExtra {
                 note("另有固定支出 " + Formats.money(extra))
             }
@@ -223,7 +232,7 @@ struct HomeSpendSection: View {
         .padding(.top, 6)
         .accessibilityElement(children: .combine)
 
-        detailBlock(series.detail(on: figures.date, names: store.merchantNames))
+        detailBlock(detail)
     }
 
     // MARK: - 當日明細
@@ -282,7 +291,7 @@ struct HomeSpendSection: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    /// 可命名的列整列可點；其餘照舊
+    /// 可命名的列整列可點；兩種列的最小高度相同，列距才一致
     @ViewBuilder
     private func detailRow(_ row: DayDetailRow, hasTime: Bool) -> some View {
         if row.canName, let raw = row.titleRaw {
@@ -296,15 +305,18 @@ struct HomeSpendSection: View {
             .accessibilityHint("編輯店名")
         } else {
             detailContent(row, hasTime: hasTime)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(spokenRow(row))
         }
     }
 
-    /// 左時間、中店名與分類帳戶、右金額；大字級改直排
+    /// 左時間、中店名與分類帳戶、右金額；大字級改直排。手機記帳走共用排法
     private func detailContent(_ row: DayDetailRow, hasTime: Bool) -> some View {
         Group {
-            if dynamicTypeSize.isAccessibilitySize {
+            if let entry = row.phone {
+                phoneContent(entry, title: row.title, time: row.time, hasTime: hasTime)
+            } else if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 2) {
                     if let time = row.time { detailTime(time) }
                     detailLabels(row)
@@ -323,6 +335,38 @@ struct HomeSpendSection: View {
                     detailAmount(row.amount)
                         .layoutPriority(1)
                 }
+            }
+        }
+    }
+
+    /// 這裡只列還沒對帳的手機記帳
+    private func phoneHead(_ entry: Entry) -> [String] {
+        return entry.headParts(when: RecentEntries.clock(entry.createdAt), isMatched: false, isPending: store.isPending(entry), showsSaved: false)
+    }
+
+    /// 時間的位置跟帳本列一樣（左邊時間欄；大字級在最上面一行），副標第一行就不再重複
+    private func phoneContent(_ entry: Entry, title: String, time: String?, hasTime: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if hasTime && !dynamicTypeSize.isAccessibilitySize {
+                // 沒時間的列留白，店名才對得齊
+                detailTime(time ?? " ")
+                    .frame(width: timeWidth, alignment: .leading)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                if dynamicTypeSize.isAccessibilitySize, let time = time {
+                    detailTime(time)
+                }
+                PhoneEntryLines(
+                    title: title,
+                    head: phoneHead(entry),
+                    tail: entry.tailParts,
+                    titleFont: .system(size: captionSize, weight: .semibold),
+                    detailFont: .system(size: noteSize, weight: .medium).monospacedDigit(),
+                    detailColor: Theme.text3,
+                    stacked: dynamicTypeSize.isAccessibilitySize,
+                    amount: detailAmount(entry.amount, missing: entry.isAmountMissing),
+                    hidesTime: time != nil
+                )
             }
         }
     }
@@ -359,20 +403,26 @@ struct HomeSpendSection: View {
                         NamePill()
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        if let text = row.subtitle { note(text) }
+                        if !row.subtitleParts.isEmpty { subtitleLines(row.subtitleParts) }
                         NamePill()
                     }
                 }
-            } else if let text = row.subtitle {
-                note(text)
+            } else if !row.subtitleParts.isEmpty {
+                subtitleLines(row.subtitleParts)
             }
         }
     }
 
+    /// 跟 note 同一個字級，放不下只在「・」處換行
+    private func subtitleLines(_ parts: [String]) -> some View {
+        DotSeparatedLines(parts: parts, font: .system(size: noteSize, weight: .medium).monospacedDigit(), color: Theme.text3)
+    }
+
     /// 退款寫「−N」並用次要文字色
-    private func detailAmount(_ value: Double) -> some View {
+    private func detailAmount(_ value: Double, missing: Bool = false) -> some View {
         let isRefund: Bool = value.rounded() < 0
-        return Text(isRefund ? "−" + Formats.money(-value) : Formats.money(value))
+        let shown: String = missing ? "—" : Formats.signed(value)
+        return Text(shown)
             .font(.mtNumber(size: rowSize, weight: .semibold))
             .foregroundStyle(isRefund ? Theme.text2 : Theme.text)
             .lineLimit(1)
@@ -380,6 +430,14 @@ struct HomeSpendSection: View {
     }
 
     private func spokenRow(_ row: DayDetailRow) -> String {
+        if let entry = row.phone {
+            var spokenParts: [String] = [row.title] + phoneHead(entry) + entry.tailParts
+            // 金額待補的筆副標已經寫了，不再唸「0 元」
+            if !entry.isAmountMissing {
+                spokenParts.append((row.amount < 0 ? "退款 " : "") + Formats.money(abs(row.amount)) + " 元")
+            }
+            return spokenParts.joined(separator: "，")
+        }
         var parts: [String] = []
         if let time = row.time { parts.append(time) }
         parts.append(row.title)
@@ -653,7 +711,11 @@ struct HomeSpendSection: View {
         caption("月累計支出", monthLabel + "支出")
         NumberText(value: monthTotal, font: .mtNumber(size: totalSize))
         if let text = phoneNote {
-            note(text)
+            // 一行放不下時金額整段換到下一行，字詞才不會從中間折開
+            ViewThatFits(in: .horizontal) {
+                note(text).lineLimit(1)
+                note(text.replacingOccurrences(of: "（", with: "\n（"))
+            }
         }
         if buckets.isEmpty {
             note("本月尚無支出紀錄")

@@ -139,7 +139,7 @@ struct FixedChargesView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(PressableStyle(scale: 0.98))
-            .accessibilityHint("展開首筆不符項目")
+            .accessibilityHint("展開首筆待核對項目")
 
             ForEach(mismatched) { (charge: Snapshot.FixedCharge) in
                 VStack(alignment: .leading, spacing: 0) {
@@ -159,7 +159,7 @@ struct FixedChargesView: View {
     }
 
     private var differenceHeader: some View {
-        let title: String = "不符 \(mismatched.count) 項"
+        let title: String = "待核對 \(mismatched.count) 項"
         let total: Double = differenceTotal
         let totalText: String = (total < 0 ? "合計少扣 " : "合計多扣 ") + Formats.money(abs(total))
         return ViewThatFits(in: .horizontal) {

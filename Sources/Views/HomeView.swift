@@ -59,6 +59,8 @@ struct HomeView: View {
         let pair: HomeBalancePair? = HomeCalc.balancePair(snapshot: snapshot, entries: shownEntries)
         let liquidFigures: LiquidFigures? = LiquidFigures.make(snapshot: snapshot, entries: shownEntries)
         let narrow: Bool = size.width <= 340
+        // 今天金額待補的手機記帳筆數（沒算進今日花費，要交代）
+        let missingToday: Int = RecentEntries.ofToday(shownEntries).filter { (e: Entry) -> Bool in e.isAmountMissing }.count
         let side: CGFloat = narrow ? 16 : 20
         return ScrollView {
             VStack(spacing: 0) {
@@ -92,6 +94,7 @@ struct HomeView: View {
                         updatedNote: updatedNote,
                         spentToday: figures.spentToday,
                         isSnapshotToday: figures.isSnapshotToday,
+                        missingToday: missingToday,
                         dataDate: dataDate,
                         available: liquidFigures?.available,
                         days: snapshot.liquid?.daysToPaydayFromToday,
@@ -505,6 +508,8 @@ private struct HomePairRow: View {
     /// nil ＝ 沒有今日已花可顯示（舊快照沒有本週資料）
     let spentToday: Double?
     let isSnapshotToday: Bool
+    /// 今天金額待補、沒算進今日花費的手機記帳筆數
+    let missingToday: Int
     /// 快照日期 "MM/DD"
     let dataDate: String?
     /// 發薪日前可動用（已扣手機未同步記帳）
@@ -531,8 +536,8 @@ private struct HomePairRow: View {
     @ScaledMetric(relativeTo: .headline) private var sideMessageSize: CGFloat = 18
 
     var body: some View {
-        // 窄螢幕，或小框要放「銀行資料至 MM/DD」時，大字級下左右並排會把左格擠扁，改直排
-        let crowded: Bool = dynamicTypeSize >= .xxLarge && (narrow || !isSnapshotToday)
+        // 窄螢幕，或小框要放資料日期、金額待補時，大字級下左右並排會把左格擠扁，改直排
+        let crowded: Bool = dynamicTypeSize >= .xxLarge && (narrow || !isSnapshotToday || missingToday > 0)
         let stacked: Bool = dynamicTypeSize.isAccessibilitySize || crowded
         let layout: AnyLayout = stacked
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
@@ -585,12 +590,17 @@ private struct HomePairRow: View {
                 NumberText(value: slot.amount, font: .mtNumber(size: narrow ? mainNarrowSize : mainSize, weight: .heavy), color: slot.color)
             }
             // 沒有內容也佔一行：兩格行數一樣，互換時整列高度才不會跳
-            Text(slot.detail ?? " ")
-                .font(.system(size: mainNoteSize, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(Theme.text3)
-                .fixedSize(horizontal: false, vertical: true)
-                .opacity(slot.detail == nil ? 0 : 1)
+            // 一行放不下只在「，」後換行
+            ViewThatFits(in: .horizontal) {
+                Text(slot.detail ?? " ")
+                    .fixedSize(horizontal: false, vertical: true)
+                Text((slot.detail ?? " ").replacingOccurrences(of: "，", with: "，\n"))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.system(size: mainNoteSize, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(Theme.text3)
+            .opacity(slot.detail == nil ? 0 : 1)
         }
         .modifier(HomeSwapMotion(key: slot.key, space: space, startScale: 0.72, reduceMotion: reduceMotion))
         .accessibilityElement(children: .ignore)
@@ -598,7 +608,10 @@ private struct HomePairRow: View {
     }
 
     private func sideButton(_ slot: HomeSlot, stretched: Bool) -> some View {
-        Button(action: { showsPayday.toggle() }) {
+        // 小框照「，」固定分行，框才不會被一句長說明撐寬、把左格擠扁
+        let detail: String = (slot.detail ?? " ").replacingOccurrences(of: "，", with: "，\n")
+        let detailLines: Int = detail.components(separatedBy: "\n").count
+        return Button(action: { showsPayday.toggle() }) {
             HStack(spacing: narrow ? 6 : 10) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(slot.label)
@@ -615,11 +628,11 @@ private struct HomePairRow: View {
                     } else {
                         NumberText(value: slot.amount, font: .mtNumber(size: sideNumberSize), color: slot.color)
                     }
-                    Text(slot.detail ?? " ")
+                    Text(detail)
                         .font(.system(size: sideNoteSize, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(Theme.text3)
-                        .lineLimit(1)
+                        .lineLimit(detailLines)
                         .minimumScaleFactor(0.7)
                         .opacity(slot.detail == nil ? 0 : 1)
                 }
@@ -683,6 +696,12 @@ private struct HomePairRow: View {
             var text: String = "資料日期不明"
             if let date = dataDate { text = "資料日期 " + date }
             detail = text
+            spoken += "，" + text
+        }
+        if missingToday > 0 && spentToday != nil {
+            // 快照不是今天時接在資料日期下面一行
+            let text: String = "金額待補 \(missingToday) 筆，未計入合計"
+            detail = detail.map { (date: String) -> String in date + "\n" + text } ?? text
             spoken += "，" + text
         }
         let message: String? = spentToday == nil ? "尚無資料" : nil

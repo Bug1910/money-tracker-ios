@@ -72,12 +72,13 @@ struct CategoryDetailView: View {
                 .minimumScaleFactor(0.5)
             // 沒有明細時不寫「0 筆」，看起來會像資料不見
             if !detail.rows.isEmpty {
-                Text("\(detail.rows.count) 筆")
+                // 下面還有待對帳那一行時，要講清楚這個筆數是哪一種
+                Text(detail.awaitingCount > 0 ? "已對帳 \(detail.rows.count) 筆" : "\(detail.rows.count) 筆")
                     .font(.subheadline.weight(.semibold).monospacedDigit())
                     .foregroundStyle(Theme.text)
             }
             if detail.awaitingCount > 0 {
-                Text("另有 \(detail.awaitingCount) 筆待對帳")
+                Text("待對帳 \(detail.awaitingCount) 筆")
                     .font(.subheadline.weight(.semibold).monospacedDigit())
                     .foregroundStyle(Theme.accent)
             }
@@ -106,7 +107,7 @@ struct CategoryDetailView: View {
         return VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 sectionTitle("手機記帳")
-                Text("待對帳，未列入上方金額")
+                Text("尚未計入上方合計")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Theme.text2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -126,21 +127,34 @@ struct CategoryDetailView: View {
     }
 
     private func phoneRow(_ entry: Entry) -> some View {
-        var title: String = entry.merchant
-        if title.isEmpty { title = entry.note }
-        if title.isEmpty { title = "記帳" }
-        var parts: [String] = []
-        if let method = entry.methodLabel { parts.append(method) }
-        // 地點、卡片、金額待補、退款
-        if let text = entry.detailLine { parts.append(text) }
-        if store.isPending(entry) { parts.append("待同步") }
-        return row(date: entry.date, title: title, detail: parts.joined(separator: "・"), amount: entry.amount)
+        let title: String = entry.title
+        // 這一區只列還沒對帳的筆
+        let head: [String] = entry.headParts(when: RecentEntries.clock(entry.createdAt), isMatched: false, isPending: store.isPending(entry), showsSaved: false)
+        let tail: [String] = entry.tailParts
+        let spokenDetail: String = (head + tail).joined(separator: "・")
+        // 對齊方式跟帳本明細的列一樣：大字級靠上
+        return HStack(alignment: typeSize >= .xxLarge ? .top : .center, spacing: 12) {
+            dateBox(entry.date)
+            PhoneEntryLines(
+                title: title,
+                head: head,
+                tail: tail,
+                titleFont: .body.weight(.semibold),
+                detailFont: .footnote.weight(.semibold).monospacedDigit(),
+                detailColor: Theme.text2,
+                stacked: typeSize >= .xxLarge,
+                amount: amountText(entry.amount, missing: entry.isAmountMissing)
+            )
+        }
+        .frame(minHeight: 48)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken(date: entry.date, title: title, detail: spokenDetail, amount: entry.amount, missing: entry.isAmountMissing))
     }
 
     // MARK: - 帳本明細
 
-    /// 副標文字（拆出來是因為 ViewBuilder 裡不能寫一般敘述）
-    private func bankDetail(_ item: CategoryDetailRow) -> String {
+    /// 副標的各段（拆出來是因為 ViewBuilder 裡不能寫一般敘述）
+    private func bankDetail(_ item: CategoryDetailRow) -> [String] {
         var parts: [String] = []
         // 時間放在副標開頭，沒有時間的列就不會空出一欄
         if let time = item.time { parts.append(time) }
@@ -148,22 +162,23 @@ struct CategoryDetailView: View {
         if let place = item.place { parts.append(place) }
         if item.isFixed { parts.append("固定支出") }
         if item.amount < 0 { parts.append("退款") }
-        return parts.joined(separator: "・")
+        return parts
     }
 
     @ViewBuilder
     private func bankRow(_ item: CategoryDetailRow) -> some View {
-        let detail: String = bankDetail(item)
+        let parts: [String] = bankDetail(item)
+        let detail: String = parts.joined(separator: "・")
         if item.canName, let raw = item.titleRaw {
             Button(action: { naming = MerchantNameTarget(raw: raw) }) {
-                row(date: item.date, title: item.title, detail: detail, amount: item.amount, mark: item.isNamed ? .named : .unnamed)
+                row(date: item.date, title: item.title, parts: parts, amount: item.amount, mark: item.isNamed ? .named : .unnamed)
                     .contentShape(Rectangle())
             }
             .buttonStyle(PressableStyle(scale: 0.98))
             .accessibilityLabel(spoken(date: item.date, title: item.title, detail: detail, amount: item.amount) + (item.isNamed ? "，已命名" : "，可命名"))
             .accessibilityHint("編輯店名")
         } else {
-            row(date: item.date, title: item.title, detail: detail, amount: item.amount)
+            row(date: item.date, title: item.title, parts: parts, amount: item.amount)
         }
     }
 
@@ -198,14 +213,15 @@ struct CategoryDetailView: View {
         .mtCard(vertical: 4)
     }
 
-    private func row(date: String, title: String, detail: String, amount: Double, mark: NameMark = .plain) -> some View {
-        Group {
+    private func row(date: String, title: String, parts: [String], amount: Double, mark: NameMark = .plain) -> some View {
+        let detail: String = parts.joined(separator: "・")
+        return Group {
             if typeSize >= .xxLarge {
                 // 大字級橫排放不下：金額改到文字下面
                 HStack(alignment: .top, spacing: 12) {
                     dateBox(date)
                     VStack(alignment: .leading, spacing: 4) {
-                        labels(title: title, detail: detail, mark: mark)
+                        labels(title: title, parts: parts, mark: mark)
                         amountText(amount)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -213,7 +229,7 @@ struct CategoryDetailView: View {
             } else {
                 HStack(spacing: 12) {
                     dateBox(date)
-                    labels(title: title, detail: detail, mark: mark)
+                    labels(title: title, parts: parts, mark: mark)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     amountText(amount)
                         .layoutPriority(1)
@@ -225,22 +241,23 @@ struct CategoryDetailView: View {
         .accessibilityLabel(spoken(date: date, title: title, detail: detail, amount: amount))
     }
 
-    private func labels(title: String, detail: String, mark: NameMark) -> some View {
-        // 輔助使用字級的中文名稱可以換一行；英文維持一行，才不會從字中間斷開
+    private func labels(title: String, parts: [String], mark: NameMark) -> some View {
+        let detail: String = parts.joined(separator: "・")
         let isASCII: Bool = title.allSatisfy { (c: Character) -> Bool in c.isASCII }
-        let wraps: Bool = typeSize.isAccessibilitySize && !isASCII
-        // 自己打的店名、還沒命名的中文名稱都要看得到全部；不可命名的列照舊
-        let unlimited: Bool = mark == .named || (mark == .unnamed && !isASCII)
+        // 自己打的店名、中文名稱都要看得到全部（窄畫面或大字級限兩行會被截掉）
+        let unlimited: Bool = mark == .named || !isASCII
+        // 字級一律跟其他列相同（不自動縮小）：全英數名稱裡，還沒命名的、整串沒有空格的（折行會從字中間斷開）一行，其餘最多兩行
+        let limit: Int? = unlimited ? nil : (mark == .unnamed || !title.contains(" ") ? 1 : 2)
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Theme.text)
                     // 英文帳單原文太長就一行加刪節號，點開看全部
-                    .lineLimit(unlimited ? nil : (wraps ? 2 : 1))
-                    .minimumScaleFactor(0.8)
+                    .lineLimit(limit)
                     .truncationMode(.tail)
                     .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 if mark == .named { NamedMark() }
             }
             if mark == .unnamed {
@@ -251,12 +268,12 @@ struct CategoryDetailView: View {
                         NamePill()
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        if !detail.isEmpty { detailText(detail) }
+                        if !parts.isEmpty { detailLines(parts) }
                         NamePill()
                     }
                 }
-            } else if !detail.isEmpty {
-                detailText(detail)
+            } else if !parts.isEmpty {
+                detailLines(parts)
             }
         }
     }
@@ -269,8 +286,12 @@ struct CategoryDetailView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func amountText(_ value: Double) -> some View {
-        Text(Formats.money(value))
+    private func detailLines(_ parts: [String]) -> some View {
+        DotSeparatedLines(parts: parts, font: .footnote.weight(.semibold).monospacedDigit(), color: Theme.text2)
+    }
+
+    private func amountText(_ value: Double, missing: Bool = false) -> some View {
+        Text(missing ? "—" : Formats.signed(value))
             .font(.body.weight(.bold).monospacedDigit())
             .foregroundStyle(Theme.text)
             .lineLimit(1)
@@ -306,10 +327,12 @@ struct CategoryDetailView: View {
         .background(Theme.side, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    private func spoken(date: String, title: String, detail: String, amount: Double) -> String {
+    private func spoken(date: String, title: String, detail: String, amount: Double, missing: Bool = false) -> String {
         var text: String = SpendDates.date(date).map { (d: Date) -> String in SpendDates.long(d) } ?? date
         text += "，" + title
         if !detail.isEmpty { text += "，" + detail }
+        // 金額待補的筆副標已經寫了，不再唸「0 元」
+        if missing { return text }
         return text + "，" + Formats.money(amount) + " 元"
     }
 }

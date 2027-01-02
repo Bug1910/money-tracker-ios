@@ -36,7 +36,8 @@ struct NamePill: View {
         .foregroundStyle(Theme.accent)
         .lineLimit(1)
         .padding(.horizontal, 12)
-        .padding(.vertical, 5)
+        // 上下留白要小：膠囊跟副標同一行，太高會把那一列撐得比別列高
+        .padding(.vertical, 1)
         .background(Theme.accent.opacity(0.16), in: Capsule())
         .overlay(Capsule().stroke(Theme.sideEdge, lineWidth: 1))
         .fixedSize()
@@ -70,8 +71,12 @@ struct MerchantNameSheet: View {
         return typeSize >= .xxLarge
     }
 
+    /// 打開面板當下的店名。儲存後面板收起的期間版面不能再變（「還原帳單名稱」冒出來或消失，
+    /// 正在做按下動畫的「儲存」鈕會慢半拍移動、蓋到它）
+    @State private var nameAtOpen: String? = nil
+
     private var currentName: String {
-        return store.merchantNames[target.raw]?.name ?? ""
+        return nameAtOpen ?? store.merchantNames[target.raw]?.name ?? ""
     }
 
     private var cleaned: String {
@@ -107,6 +112,7 @@ struct MerchantNameSheet: View {
         .presentationDragIndicator(.visible)
         .presentationBackground(Theme.card)
         .onAppear {
+            nameAtOpen = currentName
             text = currentName
             // 還沒命名的筆打開就能打字；面板升起途中設焦點會被系統忽略，所以晚一點
             if currentName.isEmpty {

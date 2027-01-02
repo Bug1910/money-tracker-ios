@@ -62,7 +62,16 @@ struct SpendView: View {
     }
 
     private var modePill: some View {
-        SegmentedPill(titles: ["本月", "近三個月", "固定扣款"], selection: $mode, style: .solid, label: "範圍")
+        SegmentedPill(titles: [monthTabTitle, "近三個月", "固定扣款"], selection: $mode, style: .solid, label: "範圍")
+    }
+
+    /// 第一段的字：看的是本月才寫「本月」，月份選單切到別的月份就寫那個月（要短，大字級才放得下）
+    private var monthTabTitle: String {
+        guard let key = activeMonth?.month, let current = snapshot.thisMonth?.month, key != current,
+              key.count >= 7, let number = Int(String(key.suffix(2))) else { return "本月" }
+        // 去年同一個月號只寫「1 月」會被當成這個月，帶上年份
+        if key.suffix(2) == current.suffix(2) { return String(key.prefix(4)) + "/" + String(key.suffix(2)) }
+        return "\(number) 月"
     }
 
     private var list: some View {
@@ -140,10 +149,14 @@ struct SpendView: View {
                     }
                     if month.month == snapshot.thisMonth?.month,
                        let note = UnsyncedEntries.excludedNote(snapshot: snapshot, entries: entries, month: month.month) {
-                        Text(note)
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(Theme.text2)
-                            .fixedSize(horizontal: false, vertical: true)
+                        // 一行放不下時金額整段換到下一行，字詞才不會從中間折開
+                        ViewThatFits(in: .horizontal) {
+                            Text(note).lineLimit(1)
+                            Text(note.replacingOccurrences(of: "（", with: "\n（"))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(Theme.text2)
                     }
                 }
                 .frame(minHeight: 44)
@@ -212,11 +225,9 @@ struct SpendView: View {
             AnimatedBar(ratio: share(item, total: total), color: Theme.accent.opacity(item.necessary ? 0.55 : 1))
             if let detail = detail {
                 HStack(spacing: 8) {
-                    Text(detail.countText)
-                        .font(.footnote.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(Theme.text2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
+                    // 吃掉「明細」以外的整個寬度，整句放得下就不換行
+                    DotSeparatedLines(parts: detail.countParts, font: .footnote.weight(.semibold).monospacedDigit(), color: Theme.text2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 4) {
                         Text("明細")
                         Image(systemName: "chevron.right").accessibilityHidden(true)

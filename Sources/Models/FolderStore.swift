@@ -562,11 +562,19 @@ final class FolderStore: ObservableObject {
 
     /// name 空字串＝取消命名。畫面立刻套用，雲端在背景寫
     func setMerchantName(raw: String, name: String, sameCount: Int) {
+        // 原本就是這個名字：照樣存（上次沒寫成功可以靠再按一次補），只是不說「更名」
+        let unchanged: Bool = merchantNames[raw]?.name == name
         let record = MerchantName(raw: raw, name: name, updatedAt: Formats.stampString(Date()), unsynced: true)
         merchantNames[raw] = record
         let saved: Bool = MerchantNames.saveLocal(merchantNames)
         var text: String = name.isEmpty ? "已還原帳單名稱" : "已儲存"
-        if sameCount >= 2 { text += "・更名 \(sameCount) 筆" }
+        if sameCount >= 2 {
+            if name.isEmpty {
+                text += "・\(sameCount) 筆"
+            } else if !unchanged {
+                text += "・更名 \(sameCount) 筆"
+            }
+        }
         nameToast = NameToast(id: UUID(), text: saved ? text : "儲存未完成")
         AppLog.write("店名已變更")
         syncMerchantNames()

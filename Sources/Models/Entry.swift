@@ -36,18 +36,49 @@ struct Entry: Identifiable {
         return nil
     }
 
-    /// 清單副標："地點・卡片"，金額 0 或負數另外註明；都沒有是 nil
-    var detailLine: String? {
-        var parts: [String] = [place, card].filter { (text: String) -> Bool in !text.isEmpty }
-        // 外幣的備註帶著原始金額，直接顯示
-        if amount == 0 { parts.append(note.hasPrefix(CardPayment.foreignPrefix) ? note : "金額待補") }
-        if amount < 0 { parts.append("退款") }
-        return parts.isEmpty ? nil : parts.joined(separator: "・")
+    /// 金額還沒拿到的感應付款（外幣、讀不到金額）：金額欄寫「—」，寫 0 會被看成沒花錢
+    var isAmountMissing: Bool { return amount == 0 }
+
+    /// 清單副標第一行：時間（先前紀錄是日期）、付款方式、退款、狀態；沒有的段落整段略過。
+    /// 金額是負的一定寫「退款」（不算狀態）；狀態只放一個：金額待補 ＞ 已對帳 ＞ 待同步 ＞ 已儲存（退款不寫已儲存）
+    func headParts(when: String?, isMatched: Bool, isPending: Bool, showsSaved: Bool) -> [String] {
+        let kind: String? = amount < 0 ? "退款" : nil
+        var status: String? = nil
+        if isAmountMissing {
+            status = "金額待補"
+        } else if isMatched {
+            status = "已對帳"
+        } else if isPending {
+            status = "待同步"
+        } else if showsSaved && amount > 0 {
+            status = "已儲存"
+        }
+        return [when, methodLabel, kind, status].compactMap { (text: String?) -> String? in text }
     }
 
-    /// 清單標題：店家，沒有才用分類，再沒有是「手機記帳」
+    /// 刪除後提示列的字；金額待補的筆不寫 0
+    var deletedText: String {
+        return isAmountMissing ? "已刪除 1 筆" : "已刪除 " + Formats.signed(amount)
+    }
+
+    /// 清單副標第二行：外幣原文、地點、卡片；放不下時越後面的越先截短
+    var tailParts: [String] {
+        var foreign: String = ""
+        // 外幣的備註帶著原始金額；「金額待補」第一行已經寫了
+        if isAmountMissing && note.hasPrefix(CardPayment.foreignPrefix) {
+            foreign = note.replacingOccurrences(of: "・金額待補", with: "")
+        }
+        return [foreign, place, card].filter { (text: String) -> Bool in !text.isEmpty }
+    }
+
+    /// 清單標題（三處共用，同一筆到哪都同一個名字）：店家 → 自己打的備註 → 分類 → 「手機記帳」
     var title: String {
         if !merchant.isEmpty { return merchant }
+        // 感應付款的備註是 App 自己填的（金額待補、外幣原文、退款），副標會寫，不拿來當標題
+        if !isApplePay {
+            let memo: String = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !memo.isEmpty { return memo }
+        }
         let name: String = Formats.category(category)
         return name == "未分類" ? "手機記帳" : name
     }
@@ -114,6 +145,11 @@ enum Formats {
         f.numberStyle = .decimal
         f.maximumFractionDigits = 0
         return f.string(from: NSNumber(value: value)) ?? "—"
+    }
+
+    /// 清單裡的單筆金額：退款用「−」，各清單同一個寫法
+    static func signed(_ value: Double) -> String {
+        return value.rounded() < 0 ? "−" + money(-value) : money(value)
     }
 
     static func dayString(_ date: Date) -> String {

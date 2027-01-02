@@ -57,11 +57,11 @@ struct CategoryDetail {
         return abs(itemsTotal - amount) >= 1
     }
 
-    /// 支出頁列上的筆數說明
-    var countText: String {
-        if rows.isEmpty { return "手機記帳 \(phone.count) 筆" }
-        if awaitingCount == 0 { return "\(rows.count) 筆" }
-        return "\(rows.count) 筆・另有 \(awaitingCount) 筆待對帳"
+    /// 支出頁列上的筆數說明；畫面用「・」串起來，放不下只在分隔處換行
+    var countParts: [String] {
+        if rows.isEmpty { return ["手機記帳 \(phone.count) 筆"] }
+        if awaitingCount == 0 { return ["\(rows.count) 筆"] }
+        return ["已對帳 \(rows.count) 筆", "待對帳 \(awaitingCount) 筆"]
     }
 
     static func make(snapshot: Snapshot, entries: [Entry], month: String, category: String, names: [String: MerchantName]) -> CategoryDetail {

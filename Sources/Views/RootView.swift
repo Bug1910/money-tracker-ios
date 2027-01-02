@@ -48,8 +48,8 @@ struct RootView: View {
                     .tabItem { Label("設定", systemImage: "gearshape") }
                     .tag(AppTab.settings)
             }
-            // 浮在清單上方：清單捲到哪裡都看得到，也不推擠版面
-            .overlay(alignment: .bottom) { nameToast }
+            // 提示自己佔一列高度：顯示期間清單跟著縮短，最下面一列才不會被蓋住
+            nameToast
             bottomBar
         }
         .background(Theme.bg.ignoresSafeArea())
@@ -90,7 +90,8 @@ struct RootView: View {
             // 「復原」按鈕只留 6 秒
             if store.lastRemoved != nil {
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
-                store.lastRemoved = nil
+                // 又刪了一筆時這個工作會被取消，不可把新那筆的「復原」收掉
+                if !Task.isCancelled { store.lastRemoved = nil }
             }
         }
     }
@@ -108,7 +109,7 @@ struct RootView: View {
                 .background(Theme.side, in: Capsule())
                 .overlay(Capsule().stroke(Theme.sideEdge, lineWidth: 1))
                 .padding(.horizontal, 16)
-                .padding(.bottom, 12)
+                .padding(.vertical, 6)
                 .allowsHitTesting(false)
                 .transition(.opacity)
                 .task(id: toast.id) {
@@ -174,7 +175,7 @@ struct RootView: View {
         VStack(spacing: 0) {
             if let removed = store.lastRemoved {
                 HStack {
-                    Text("已刪除 " + Formats.money(removed.amount))
+                    Text(removed.deletedText)
                         .font(.subheadline)
                         .foregroundStyle(Theme.text)
                     Spacer()

@@ -157,7 +157,7 @@ struct ItemsView: View {
         for charge in snapshot.fixedCharges where charge.mismatchLabel != nil {
             mismatch += 1
         }
-        let title: String = mismatch > 0 ? "扣款不符 \(mismatch) 項" : "無不符項目"
+        let title: String = mismatch > 0 ? "扣款待核對 \(mismatch) 項" : "無待核對項目"
         let detail: String = "共 \(snapshot.fixedCharges.count) 項（含訂閱）"
         return Button(action: openFixedCharges) {
             HStack(spacing: 8) {

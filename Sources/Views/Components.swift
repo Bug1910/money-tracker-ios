@@ -300,6 +300,138 @@ struct StatusCapsule: View {
     }
 }
 
+// MARK: - 手機記帳列
+
+/// 用「・」串起來的副標：放不下只在分隔處換行，詞不會從中間折開（單一段落比整行還寬時才會折）
+struct DotSeparatedLines: View {
+    let parts: [String]
+    let font: Font
+    let color: Color
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            line(parts.joined(separator: "・")).lineLimit(1)
+            // 三段以上放不下時，先試只換一次行
+            if parts.count > 2 {
+                VStack(alignment: .leading, spacing: 2) {
+                    line(parts.dropLast().joined(separator: "・")).lineLimit(1)
+                    line(parts[parts.count - 1]).lineLimit(1)
+                }
+            }
+            if parts.count > 2 {
+                VStack(alignment: .leading, spacing: 2) {
+                    line(parts[0]).lineLimit(1)
+                    line(parts.dropFirst().joined(separator: "・")).lineLimit(1)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(parts.indices, id: \.self) { (index: Int) in
+                    // 分類、卡片這類短詞寧可略縮小，也不從中間折開；長的地點照舊換行
+                    line(parts[index])
+                        .lineLimit(parts[index].count <= 6 ? 1 : nil)
+                        .minimumScaleFactor(0.7)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func line(_ text: String) -> Text {
+        return Text(text)
+            .font(font)
+            .foregroundStyle(color)
+    }
+}
+
+/// 手機記帳的一列（分類明細、記帳紀錄、首頁當日明細共用）：標題＋金額一行，下面最多兩行副標、用整列寬度。
+/// 第一行（head）不截短，放不下只在分隔處換行；第二行（tail）維持一行，放不下從最後一段開始截。
+struct PhoneEntryLines<Amount: View>: View {
+    let title: String
+    let head: [String]
+    let tail: [String]
+    let titleFont: Font
+    let detailFont: Font
+    let detailColor: Color
+    /// 大字級橫排放不下：金額改到標題下面
+    let stacked: Bool
+    let amount: Amount
+    /// 不顯示時間：呼叫端已把時間寫在列外時給 true。只有 head 第一段確定是時間時才可以給 true
+    var hidesTime: Bool = false
+    /// 第二行最後一段至少要有的寬度（約「・」加兩個字和刪節號），跟著字級放大
+    @ScaledMetric(relativeTo: .footnote) private var tailMinWidth: CGFloat = 52
+
+    var body: some View {
+        let shownHead: [String] = hidesTime ? Array(head.dropFirst()) : head
+        return VStack(alignment: .leading, spacing: 2) {
+            if stacked {
+                titleText
+                amount
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    titleText
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    amount
+                        .layoutPriority(1)
+                }
+            }
+            if !shownHead.isEmpty { DotSeparatedLines(parts: shownHead, font: detailFont, color: detailColor) }
+            if !tail.isEmpty { tailLine }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var titleText: some View {
+        // 中文名稱要看得到全部；英數名稱有空格才給兩行，整串沒空格的維持一行加刪節號（折行會從字中間斷開）
+        let isASCII: Bool = title.allSatisfy { (c: Character) -> Bool in c.isASCII }
+        let limit: Int? = isASCII ? (title.contains(" ") ? 2 : 1) : nil
+        return Text(title)
+            .font(titleFont)
+            .foregroundStyle(Theme.text)
+            .lineLimit(limit)
+            .truncationMode(.tail)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var tailLine: some View {
+        ViewThatFits(in: .horizontal) {
+            if tail.count > 2 { tailRow(count: 3) }
+            if tail.count > 1 { tailRow(count: 2) }
+            detail(tail.count > 1 ? tail[0] + "…" : tail[0])
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        // 畫面放不下而省略的段落，朗讀時照樣念完整
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tail.joined(separator: "，"))
+    }
+
+    /// 前 count 段排一行：前面各段完整，最後一段可截短，但至少要留得下幾個字；
+    /// 連這點寬度都沒有就整段不放（才不會剩下孤立的「・」），改在留下的最後一段後面加刪節號
+    private func tailRow(count: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            ForEach(0..<count, id: \.self) { (index: Int) in
+                if index < count - 1 {
+                    detail((index == 0 ? "" : "・") + tail[index])
+                        .lineLimit(1)
+                        .fixedSize()
+                } else {
+                    detail("・" + tail[index] + (count < tail.count ? "…" : ""))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(idealWidth: tailMinWidth, maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private func detail(_ text: String) -> Text {
+        return Text(text)
+            .font(detailFont)
+            .foregroundStyle(detailColor)
+    }
+}
+
 // MARK: - 首頁零件
 
 /// 數值改變時的共同曲線（0.6 秒）

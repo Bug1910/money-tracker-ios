@@ -60,17 +60,20 @@ struct RecentEntriesSheet: View {
         let earlierList: [Entry] = Array(RecentEntries.beforeToday(all).prefix(RecentEntriesSheet.earlierLimit))
         let ids: [String] = (todayList + earlierList).map { (e: Entry) -> String in e.id }
         return NavigationStack {
-            Group {
-                if ids.isEmpty {
-                    emptyState
-                } else {
-                    list(todayList: todayList, earlierList: earlierList)
-                        .animation(reduceMotion ? nil : .default, value: ids)
+            // 復原提示自己佔高度：顯示期間清單跟著縮短，不會蓋在任何一列上
+            VStack(spacing: 0) {
+                Group {
+                    if ids.isEmpty {
+                        emptyState
+                    } else {
+                        list(todayList: todayList, earlierList: earlierList)
+                            .animation(reduceMotion ? nil : .default, value: ids)
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                undoArea
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.bg.ignoresSafeArea())
-            .safeAreaInset(edge: .bottom, spacing: 0) { undoArea }
             .navigationTitle("記帳紀錄")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -106,6 +109,15 @@ struct RecentEntriesSheet: View {
 
     private func list(todayList: [Entry], earlierList: [Entry]) -> some View {
         List {
+            // 「今日　合計」是清單裡的一列，不是區段標頭：捲到舊帳時它跟著捲走，置頂的換成「先前紀錄」，
+            // 舊帳才不會看起來像今天的；一般的列在刪除、復原後一定跟著更新（置頂標頭不會）
+            Section {
+                todayHeader(todayList, all: todayList + earlierList)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 0, trailing: 16))
+            }
+
             Section {
                 if todayList.isEmpty {
                     Text("今日尚無記帳")
@@ -116,8 +128,6 @@ struct RecentEntriesSheet: View {
                         row(entry, isToday: true)
                     }
                 }
-            } header: {
-                todayHeader(todayList)
             }
             .listRowBackground(Theme.card)
 
@@ -140,25 +150,77 @@ struct RecentEntriesSheet: View {
             }
         }
         .scrollContentBackground(.hidden)
+        .listSectionSpacing(8)
+        // 清單預設的上方留白拿掉，跟標題列的間隔放在「今日」列自己身上
+        .contentMargins(.top, 0, for: .scrollContent)
     }
 
-    private func todayHeader(_ todayList: [Entry]) -> some View {
+    /// 清單最上面的「今日　合計」；有金額待補或待同步時下面才有說明，各一行
+    private func todayHeader(_ todayList: [Entry], all: [Entry]) -> some View {
         // 只有一筆時合計等於那一列的金額，不重複列
         var sum: String? = nil
         if todayList.count >= 2 {
             sum = "合計 " + Formats.money(RecentEntries.total(todayList))
         }
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                Text("今日")
-                Spacer(minLength: 8)
-                if let text = sum { Text(text).monospacedDigit() }
+        let missing: Int = todayList.filter { (e: Entry) -> Bool in e.isAmountMissing }.count
+        let waiting: Int = all.filter { (e: Entry) -> Bool in store.isPending(e) }.count
+        return VStack(alignment: .leading, spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    Text("今日")
+                    Spacer(minLength: 8)
+                    if let text = sum { Text(text).monospacedDigit() }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("今日")
+                    if let text = sum { Text(text).monospacedDigit() }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("今日")
-                if let text = sum { Text(text).monospacedDigit() }
+            .font(.headline)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            if missing > 0 {
+                // App 沒有改金額的功能，只能刪掉重記
+                headerNote("金額待補 \(missing) 筆，未計入合計，請刪除後重新記帳")
+            }
+            if waiting > 0 {
+                headerNote(pendingText(waiting))
             }
         }
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 一行放不下時先在「，」後換行，避免詞從中間折開
+    private func headerNote(_ text: String) -> some View {
+        var parts: [String] = text.components(separatedBy: "，")
+        for index in parts.indices.dropLast() { parts[index] += "，" }
+        return ViewThatFits(in: .horizontal) {
+            Text(text).lineLimit(1)
+            // 三段時先試只換一次行
+            if parts.count > 2 {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(parts.dropLast().joined()).lineLimit(1)
+                    Text(parts[parts.count - 1]).lineLimit(1)
+                }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(parts, id: \.self) { (part: String) in
+                    Text(part).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .font(.footnote.monospacedDigit())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+    }
+
+    /// 沒有可寫的記帳檔時不能寫「將自動同步」
+    private func pendingText(_ count: Int) -> String {
+        let canSync: Bool = store.folderName != nil && (!store.fileMode || store.entriesFileName != nil)
+        if canSync { return "待同步 \(count) 筆，已存於本機，將自動同步" }
+        return "待同步 \(count) 筆，請至設定選擇記帳檔"
     }
 
     private func row(_ entry: Entry, isToday: Bool) -> some View {
@@ -176,12 +238,6 @@ struct RecentEntriesSheet: View {
             }
     }
 
-    private func statusText(_ entry: Entry) -> String {
-        if snapshot.isMatched(entry) { return "已對帳" }
-        if store.isPending(entry) { return "待同步" }
-        return "已儲存"
-    }
-
     /// 今日的列寫時分，先前的列寫日期
     private func whenText(_ entry: Entry, isToday: Bool) -> String {
         if isToday, let time = RecentEntries.clock(entry.createdAt) { return time }
@@ -189,60 +245,28 @@ struct RecentEntriesSheet: View {
     }
 
     private func entryRow(_ entry: Entry, isToday: Bool) -> some View {
-        return Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) {
-                    rowLabels(entry, isToday: isToday)
-                    rowAmount(entry.amount)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                HStack(spacing: 12) {
-                    rowLabels(entry, isToday: isToday)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    rowAmount(entry.amount)
-                        .layoutPriority(1)
-                }
-            }
-        }
+        return PhoneEntryLines(
+            title: entry.title,
+            head: entry.headParts(when: whenText(entry, isToday: isToday), isMatched: snapshot.isMatched(entry), isPending: store.isPending(entry), showsSaved: true),
+            tail: entry.tailParts,
+            titleFont: .body,
+            detailFont: .footnote.monospacedDigit(),
+            detailColor: Theme.text2,
+            stacked: dynamicTypeSize.isAccessibilitySize,
+            amount: rowAmount(entry)
+        )
         .frame(minHeight: 44)
         .accessibilityElement(children: .combine)
     }
 
-    /// 店家與地址不限行數，才不會被截掉
-    private func rowLabels(_ entry: Entry, isToday: Bool) -> some View {
-        let detail: String = whenText(entry, isToday: isToday) + "　" + statusText(entry)
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(entry.title)
-                .foregroundStyle(Theme.text)
-                .fixedSize(horizontal: false, vertical: true)
-            if let text = entry.detailLine {
-                Text(text)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.text2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Text(detail)
-                .font(.footnote.monospacedDigit())
-                .foregroundStyle(Theme.text2)
-                .fixedSize(horizontal: false, vertical: true)
-            if let method = entry.methodLabel {
-                Text(method)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Theme.accent.opacity(0.16), in: Capsule())
-            }
-        }
-    }
-
-    private func rowAmount(_ value: Double) -> some View {
-        Text(Formats.money(value))
+    private func rowAmount(_ entry: Entry) -> some View {
+        Text(entry.isAmountMissing ? "—" : Formats.signed(entry.amount))
             .font(.body.weight(.semibold).monospacedDigit())
             .foregroundStyle(Theme.text)
             .lineLimit(1)
             .minimumScaleFactor(0.5)
+            // 副標已經寫「金額待補」，破折號不用再唸
+            .accessibilityHidden(entry.isAmountMissing)
     }
 
     // MARK: - 復原
@@ -251,7 +275,7 @@ struct RecentEntriesSheet: View {
     private var undoArea: some View {
         VStack(spacing: 0) {
             if let removed = store.lastRemoved {
-                UndoBar(amount: removed.amount) {
+                UndoBar(text: removed.deletedText) {
                     withAnimation(reduceMotion ? nil : .default) { store.undoRemove() }
                 }
                 .padding(.horizontal, 16)
@@ -265,7 +289,7 @@ struct RecentEntriesSheet: View {
 
 /// 「已刪除 N／復原」提示列
 private struct UndoBar: View {
-    let amount: Double
+    let text: String
     let undo: () -> Void
 
     var body: some View {
@@ -290,7 +314,7 @@ private struct UndoBar: View {
     }
 
     private var message: some View {
-        Text("已刪除 " + Formats.money(amount))
+        Text(text)
             .font(.subheadline.monospacedDigit())
             .foregroundStyle(Theme.text)
     }

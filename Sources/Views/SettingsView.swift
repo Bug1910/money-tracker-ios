@@ -18,7 +18,7 @@ struct SettingsView: View {
     @State private var showErrorDetail = false
 
     /// 版本日期：發新版時跟 project.yml 的版本號一起改
-    private static let releaseDate: String = "2027-01-01"
+    private static let releaseDate: String = "2027-01-02"
 
     private var versionText: String {
         let info: [String: Any] = Bundle.main.infoDictionary ?? [:]

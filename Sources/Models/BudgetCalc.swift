@@ -48,7 +48,7 @@ struct UnsyncedEntries {
         return UnsyncedEntries(necessary: necessary, other: other, today: today, card: card)
     }
 
-    /// 支出合計與支出分布只有電腦端帳本的數字；回傳「未含手機記帳 N 筆　金額」，該月（"yyyy-MM"）沒有未配對記帳就是 nil
+    /// 支出合計與支出分布只有電腦端帳本的數字；回傳「未含 N 筆待對帳支出（金額）」，該月（"yyyy-MM"）沒有未配對記帳就是 nil
     static func excludedNote(snapshot: Snapshot, entries: [Entry], month: String) -> String? {
         if month.isEmpty { return nil }
         var count: Int = 0
@@ -58,7 +58,7 @@ struct UnsyncedEntries {
             sum += entry.amount
         }
         if count == 0 { return nil }
-        return "未含手機記帳 \(count) 筆　" + Formats.money(sum)
+        return "未含 \(count) 筆待對帳支出（" + Formats.money(sum) + "）"
     }
 }
 
@@ -410,10 +410,17 @@ struct DayDetailRow: Identifiable {
     var titleRaw: String? = nil
     var canName: Bool = false
     var isNamed: Bool = false
+    /// 手機記帳的原始那一筆；帳本明細是 nil。有值的列用手機記帳的排法
+    var phone: Entry? = nil
+
+    /// 分類、帳戶、地點（有值的才放）
+    var subtitleParts: [String] {
+        return [category, account, place].compactMap { (text: String?) -> String? in text }
+    }
 
     /// "分類・帳戶・地點"；都沒有是 nil
     var subtitle: String? {
-        let parts: [String] = [category, account, place].compactMap { (text: String?) -> String? in text }
+        let parts: [String] = subtitleParts
         return parts.isEmpty ? nil : parts.joined(separator: "・")
     }
 }
@@ -424,6 +431,11 @@ struct DayDetail {
     let fixed: [DayDetailRow]
 
     var count: Int { living.count + fixed.count }
+
+    /// 金額待補的手機記帳筆數（沒算進當日支出，畫面要交代）
+    var missingCount: Int {
+        return (living + fixed).filter { (row: DayDetailRow) -> Bool in row.phone?.isAmountMissing == true }.count
+    }
 
     /// 整天都沒有時間時，畫面不留時間欄
     var hasTime: Bool {
@@ -457,8 +469,8 @@ struct DayDetail {
             }
         }
         for entry in phone {
-            let title: String = entry.title
-            living.append(DayDetailRow(id: "phone-" + entry.id, time: RecentEntries.clock(entry.createdAt), title: title, amount: entry.amount, category: title == "手機記帳" ? nil : "手機記帳", account: entry.detailLine))
+            // 副標由畫面用跟分類明細、記帳紀錄同一套排法組出來
+            living.append(DayDetailRow(id: "phone-" + entry.id, time: RecentEntries.clock(entry.createdAt), title: entry.title, amount: entry.amount, category: nil, account: nil, phone: entry))
         }
         return DayDetail(living: sorted(living), fixed: sorted(fixed))
     }
