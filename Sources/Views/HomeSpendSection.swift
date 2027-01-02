@@ -1,5 +1,6 @@
 // 角色：首頁「支出分析」。右側文字頁籤「單日｜單週｜單月」，一次只顯示一種內容。
-// 每日數字由 BudgetCalc.swift 的 SpendSeries 算好，單月類別沿用 HomeCalc.spendBuckets；這裡只排版。
+// 每日數字由 BudgetCalc.swift 的 SpendSeries 算好，單月由 MonthSpend 算好（含手機記帳，跟支出頁同一套）
+// 再用 HomeCalc.spendBuckets 併成前三類＋其餘；這裡只排版。
 // 單週的某一天可點，跳到單日並列出當日明細。
 // 版面原則：放不下就換行或改直排，不擠、不裁；對帳未通過時三個檔位都不顯示金額。
 import SwiftUI
@@ -15,10 +16,8 @@ struct HomeSpendSection: View {
     /// "12 月"
     let monthLabel: String
     let hidesAmounts: Bool
-    /// 「未含 N 筆待對帳支出（金額）」；沒有就是 nil
-    let phoneNote: String?
-    /// "銀行更新 HH:MM"
-    let updatedNote: String?
+    /// 單月的手機記帳說明：「含手機記帳 N 筆（金額）」「金額待補 N 筆」；都沒有是空的
+    let phoneNotes: [String]
     /// 切到支出頁並停在固定扣款清單
     let openFixedCharges: () -> Void
 
@@ -32,12 +31,14 @@ struct HomeSpendSection: View {
     @State private var naming: MerchantNameTarget? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 18
-    @ScaledMetric(relativeTo: .subheadline) private var tabSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .body) private var categoryAmountSize: CGFloat = Spec.rowAmountSize
+    /// 占比欄固定寬度，各列才對得齊
+    @ScaledMetric(relativeTo: .subheadline) private var percentWidth: CGFloat = 44
     @ScaledMetric(relativeTo: .subheadline) private var captionSize: CGFloat = 14
-    @ScaledMetric(relativeTo: .footnote) private var noteSize: CGFloat = 13
-    @ScaledMetric(relativeTo: .largeTitle) private var totalSize: CGFloat = 40
-    @ScaledMetric(relativeTo: .largeTitle) private var daySize: CGFloat = 52
+    @ScaledMetric(relativeTo: .footnote) private var noteSize: CGFloat = 14
+    @ScaledMetric(relativeTo: .title) private var totalSize: CGFloat = 27
+    @ScaledMetric(relativeTo: .title) private var daySize: CGFloat = 26
     @ScaledMetric(relativeTo: .headline) private var rowSize: CGFloat = 16
     @ScaledMetric(relativeTo: .title3) private var rowAmountSize: CGFloat = 20
     @ScaledMetric(relativeTo: .caption) private var barValueSize: CGFloat = 12
@@ -48,7 +49,7 @@ struct HomeSpendSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
             header
             // 疊在同一個位置交叉淡入
             ZStack(alignment: .topLeading) {
@@ -59,10 +60,11 @@ struct HomeSpendSection: View {
                 .id(current)
                 .transition(.opacity)
             }
-            .animation(reduceMotion ? nil : Animation.easeInOut(duration: 0.19), value: current)
+            .animation(reduceMotion ? nil : Motion.chartSwitch, value: current)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: dayBack) { (_: Int, _: Int) in showsAllItems = false }
+        .onReceive(LaunchRouter.shared.closePanels) { (_: Void) in naming = nil }
         .sheet(item: $naming) { (target: MerchantNameTarget) in
             MerchantNameSheet(store: store, target: target, sameCount: snapshot.itemCount(raw: target.raw))
         }
@@ -104,34 +106,11 @@ struct HomeSpendSection: View {
     }
 
     private var tabs: some View {
-        // 間距不可拿掉：最大字級時三個字會連成一串
-        HStack(spacing: 8) {
-            tab(0, "單日")
-            tab(1, "單週")
-            tab(2, "單月")
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("統計期間")
-    }
-
-    private func tab(_ index: Int, _ name: String) -> some View {
-        let selected: Bool = current == index
-        return Button(action: { range = index }) {
-            VStack(spacing: 4) {
-                Text(name)
-                    .font(.system(size: tabSize, weight: selected ? .bold : .semibold))
-                    .foregroundStyle(selected ? Theme.text : Theme.text3)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                Capsule()
-                    .fill(selected ? Theme.today : Color.clear)
-                    .frame(width: 22, height: 2.5)
-            }
-            .frame(minWidth: 52, minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        let selection: Binding<Int> = Binding<Int>(
+            get: { current },
+            set: { (index: Int) in range = index }
+        )
+        return SegmentedPill(titles: ["單日", "單週", "單月"], selection: selection, style: .underline, label: "統計期間")
     }
 
     // MARK: - 內容
@@ -180,6 +159,48 @@ struct HomeSpendSection: View {
         .monospacedDigit()
     }
 
+    /// 左邊小標＋合計、右邊期間與說明；放不下時說明整句移到下面。
+    /// inline：小標與合計同一行（單週）。不是 inline 的說明每句固定一行，放不下寧可略縮小也不拆開
+    private func summaryHead(_ title: String, value: Double?, trailing: [String], inline: Bool) -> some View {
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: inline ? .firstTextBaseline : .bottom, spacing: 12) {
+                summaryTotal(title, value: value, inline: inline).fixedSize()
+                Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: 2) {
+                    ForEach(trailing, id: \.self) { (text: String) in
+                        note(text).lineLimit(1)
+                    }
+                }
+                .fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                ViewThatFits(in: .horizontal) {
+                    summaryTotal(title, value: value, inline: inline).fixedSize()
+                    summaryTotal(title, value: value, inline: false)
+                }
+                ForEach(trailing, id: \.self) { (text: String) in
+                    note(text)
+                        .lineLimit(inline ? nil : 1)
+                        .minimumScaleFactor(inline ? 1 : 0.5)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func summaryTotal(_ title: String, value: Double?, inline: Bool) -> some View {
+        let layout: AnyLayout = inline
+            ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+        return layout {
+            Text(title)
+                .font(.system(size: captionSize, weight: .semibold))
+                .foregroundStyle(Theme.text2)
+            NumberText(value: value, font: .mtNumber(size: totalSize))
+        }
+    }
+
     // MARK: - 單日
 
     @ViewBuilder
@@ -187,60 +208,97 @@ struct HomeSpendSection: View {
         let limit: Int = series.maxDaysBack
         let back: Int = min(max(dayBack, 0), limit)
         let figures: SpendDayFigures = series.day(back: back)
-        let detail: DayDetail = series.detail(on: figures.date, names: store.merchantNames)
-        HStack(spacing: 4) {
-            stepButton("chevron.left", label: "前一日", enabled: back < limit) { dayBack = back + 1 }
-            Text(SpendDates.long(figures.date))
-                .font(.system(size: rowSize, weight: .bold))
-                .monospacedDigit()
-                .foregroundStyle(Theme.text)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .minimumScaleFactor(0.6)
-                .frame(maxWidth: .infinity)
-            stepButton("chevron.right", label: "後一日", enabled: back > 0) { dayBack = back - 1 }
-        }
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        let ordered: DayDetail = series.detail(on: figures.date, names: store.merchantNames)
+        // 首頁明細新的在上，跟記帳紀錄面板同方向
+        let detail: DayDetail = DayDetail(living: newestFirst(ordered.living), fixed: newestFirst(ordered.fixed))
+        dayHeader(back: back, limit: limit, figures: figures)
 
-        VStack(spacing: 4) {
-            Text("當日支出")
-                .font(.system(size: captionSize, weight: .semibold))
-                .foregroundStyle(Theme.text2)
-            NumberText(value: figures.amount, font: .mtNumber(size: daySize))
-            if figures.amount == nil {
-                note("尚無銀行資料")
-            } else if figures.phoneOnly {
-                note("僅含手機記帳")
-            }
-            if figures.amount != nil && detail.missingCount > 0 {
-                // 一行放不下只在「，」後換行
-                let missing: String = "金額待補 \(detail.missingCount) 筆，未計入合計"
-                ViewThatFits(in: .horizontal) {
-                    note(missing).lineLimit(1)
-                    note(missing.replacingOccurrences(of: "，", with: "，\n"))
+        if figures.amount == nil {
+            note("尚無銀行資料")
+        } else if figures.phoneOnly {
+            note("僅含手機記帳")
+        }
+        if let extra = figures.fixedExtra {
+            note("另有固定支出 " + Formats.money(extra))
+        }
+
+        // 沒有當日支出數字時不提「未計入合計」
+        detailBlock(detail, missing: figures.amount == nil ? 0 : detail.missingCount)
+    }
+
+    /// 左邊換日、右邊當日支出；放不下改兩行
+    private func dayHeader(back: Int, limit: Int, figures: SpendDayFigures) -> some View {
+        let previous = stepButton("chevron.left", label: "前一日", enabled: back < limit) { dayBack = back + 1 }
+        let next = stepButton("chevron.right", label: "後一日", enabled: back > 0) { dayBack = back - 1 }
+        let date: Text = Text(SpendDates.long(figures.date))
+            .font(.system(size: rowSize, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(Theme.text)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    previous
+                    date.lineLimit(1).fixedSize()
+                    next
                 }
+                Spacer(minLength: 0)
+                daySum(figures.amount, alignment: .trailing)
+                    .padding(.trailing, 12)
             }
-            if let extra = figures.fixedExtra {
-                note("另有固定支出 " + Formats.money(extra))
-            }
-            if let updated = updatedNote {
-                note(updated)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 0) {
+                    previous
+                    date
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.6)
+                        .frame(maxWidth: .infinity)
+                    next
+                }
+                daySum(figures.amount, alignment: .leading)
+                    .padding(.horizontal, 12)
             }
         }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 6)
-        .accessibilityElement(children: .combine)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
 
-        detailBlock(detail)
+    private func daySum(_ amount: Double?, alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 0) {
+            Text("當日支出")
+                .font(.system(size: noteSize, weight: .semibold))
+                .foregroundStyle(Theme.text3)
+                .lineLimit(1)
+            NumberText(value: amount, font: .mtNumber(size: daySize))
+        }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - 當日明細
 
     private static let detailRowLimit: Int = 8
 
+    /// 傳進來的是「有時間的由早到晚、沒時間的在後」：有時間的反過來，沒時間的順序不動。
+    /// 同一分鐘的兩筆手機記帳照完整時間戳排，跟記帳紀錄面板一致
+    private func newestFirst(_ rows: [DayDetailRow]) -> [DayDetailRow] {
+        let timed: [DayDetailRow] = rows.filter { (row: DayDetailRow) -> Bool in row.time != nil }
+        let untimed: [DayDetailRow] = rows.filter { (row: DayDetailRow) -> Bool in row.time == nil }
+        let flipped: [DayDetailRow] = Array(timed.reversed())
+        let sortedRows: [DayDetailRow] = flipped.sorted { (a: DayDetailRow, b: DayDetailRow) -> Bool in
+            let first: String = a.time ?? ""
+            let second: String = b.time ?? ""
+            if first != second { return first > second }
+            let firstStamp: String = a.phone?.createdAt ?? ""
+            let secondStamp: String = b.phone?.createdAt ?? ""
+            if firstStamp != secondStamp { return firstStamp > secondStamp }
+            return a.id > b.id
+        }
+        return sortedRows + untimed
+    }
+
     @ViewBuilder
-    private func detailBlock(_ detail: DayDetail) -> some View {
+    private func detailBlock(_ detail: DayDetail, missing: Int) -> some View {
         if detail.count == 0 {
             note("尚無明細")
                 .frame(maxWidth: .infinity)
@@ -248,8 +306,8 @@ struct HomeSpendSection: View {
         } else {
             let shown: DayDetail = showsAllItems ? detail : detail.prefix(HomeSpendSection.detailRowLimit)
             let hasTime: Bool = detail.hasTime
-            VStack(alignment: .leading, spacing: 10) {
-                detailHeading("當日明細", size: rowSize, color: Theme.text)
+            VStack(alignment: .leading, spacing: 6) {
+                detailTitle(missing: missing)
                 ForEach(shown.living) { (row: DayDetailRow) in
                     detailRow(row, hasTime: hasTime)
                 }
@@ -262,7 +320,7 @@ struct HomeSpendSection: View {
                 }
                 if shown.count < detail.count {
                     Button(action: {
-                        withAnimation(reduceMotion ? nil : Animation.easeInOut(duration: 0.19)) { showsAllItems = true }
+                        withAnimation(reduceMotion ? nil : Motion.segmentSwitch) { showsAllItems = true }
                     }) {
                         Text("全部 \(detail.count) 筆")
                             .font(.system(size: captionSize, weight: .semibold))
@@ -281,6 +339,32 @@ struct HomeSpendSection: View {
             .padding(.vertical, 10)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .padding(.top, 6)
+        }
+    }
+
+    /// 「當日明細」與金額待補的說明併一行；放不下改兩行，只在「，」後換行
+    @ViewBuilder
+    private func detailTitle(missing: Int) -> some View {
+        let heading = detailHeading("當日明細", size: rowSize, color: Theme.text)
+        if missing > 0 {
+            let text: String = "金額待補 \(missing) 筆，未計入合計"
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    heading.lineLimit(1)
+                    Spacer(minLength: 0)
+                    note(text).lineLimit(1)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    heading
+                    note(text).lineLimit(1)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    heading
+                    note(text.replacingOccurrences(of: "，", with: "，\n"))
+                }
+            }
+        } else {
+            heading
         }
     }
 
@@ -470,15 +554,13 @@ struct HomeSpendSection: View {
     @ViewBuilder
     private var weekPanel: some View {
         let week: SpendWeek = series.currentWeek()
-        caption("週生活支出", week.rangeLabel)
         // 舊格式快照沒有每日支出、手機也沒記帳時，不畫 0 與空圖（0 會被看成這週沒花錢）
         if !series.hasDailyData && (week.total ?? 0) == 0 {
+            caption("週生活支出", week.rangeLabel)
             note("尚無每日支出資料")
         } else {
-            NumberText(value: week.total, font: .mtNumber(size: totalSize))
-            if let text = week.note {
-                note(text)
-            }
+            let weekNotes: [String] = [week.rangeLabel, week.note].compactMap { (text: String?) -> String? in text }
+            summaryHead("週生活支出", value: week.total, trailing: weekNotes, inline: true)
             if week.hasMixedDays {
                 note("部分日期含固定支出")
             }
@@ -497,7 +579,7 @@ struct HomeSpendSection: View {
 
     private static let fixedRowLimit: Int = 4
 
-    /// 有固定扣款清單時整段可點，跟事項頁的入口去同一處
+    /// 第一行合計、第二行項目名稱；各項金額在固定扣款清單看。有清單時整列可點，跟事項頁的入口去同一處
     @ViewBuilder
     private func fixedBlock(_ week: SpendWeek) -> some View {
         if week.hasChargeList {
@@ -515,25 +597,32 @@ struct HomeSpendSection: View {
     }
 
     private func fixedContent(_ week: SpendWeek, showsChevron: Bool) -> some View {
-        let shown: [SpendFixedItem] = Array(week.fixedItems.prefix(HomeSpendSection.fixedRowLimit))
-        let hidden: Int = week.fixedItems.count - shown.count
+        let name: Text = Text(week.fixedTotal == nil ? "固定支出" : "本週固定支出")
+            .font(.system(size: rowSize, weight: .bold))
+            .foregroundStyle(Theme.text)
+        let amount: Text? = week.fixedTotal.map { (total: Double) -> Text in
+            Text(Formats.money(total))
+                .font(.system(size: rowSize, weight: .bold).monospacedDigit())
+                .foregroundStyle(Theme.text)
+        }
         return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                if let total = week.fixedTotal {
-                    fixedRow("本週固定支出", total, isHeader: true)
-                } else {
-                    Text("固定支出")
-                        .font(.system(size: rowSize, weight: .bold))
-                        .foregroundStyle(Theme.text)
+            VStack(alignment: .leading, spacing: 2) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        name.lineLimit(1)
+                        Spacer(minLength: 0)
+                        if let value = amount { value.lineLimit(1) }
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        name.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        if let value = amount { value.lineLimit(1).minimumScaleFactor(0.5) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                ForEach(shown) { (item: SpendFixedItem) in
-                    fixedRow(item.title, item.amount, isHeader: false)
-                }
-                if hidden > 0 {
-                    note("另有 \(hidden) 項")
+                if !week.fixedItems.isEmpty {
+                    fixedNames(week.fixedItems)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             if showsChevron {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 14, weight: .semibold))
@@ -542,32 +631,30 @@ struct HomeSpendSection: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
+        .frame(minHeight: 44)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
     }
 
-    /// 左名稱、右金額；放不下改兩行
-    private func fixedRow(_ name: String, _ value: Double, isHeader: Bool) -> some View {
-        let title: Text = Text(name)
-            .font(.system(size: isHeader ? rowSize : captionSize, weight: isHeader ? .bold : .medium))
-            .foregroundStyle(isHeader ? Theme.text : Theme.text2)
-        let amount: Text = Text(Formats.money(value))
-            .font(.system(size: isHeader ? rowSize : captionSize, weight: isHeader ? .bold : .semibold))
-            .foregroundStyle(Theme.text)
+    /// 「甲、乙 等 N 項」；一行放不下就一個名稱一行，名稱才不會從中間折開
+    private func fixedNames(_ items: [SpendFixedItem]) -> some View {
+        let shown: [SpendFixedItem] = Array(items.prefix(2))
+        let more: String? = items.count > shown.count ? "等 \(items.count) 項" : nil
+        var line: String = shown.map { (item: SpendFixedItem) -> String in item.title }.joined(separator: "、")
+        if let text = more { line += " " + text }
         return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                title.lineLimit(1)
-                Spacer(minLength: 0)
-                amount.lineLimit(1)
-            }
+            note(line).lineLimit(1)
             VStack(alignment: .leading, spacing: 2) {
-                title.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                amount.lineLimit(1).minimumScaleFactor(0.5)
+                ForEach(shown) { (item: SpendFixedItem) in
+                    note(item.title)
+                }
+                if let text = more {
+                    note(text)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .monospacedDigit()
     }
 
     private func spokenFixed(_ week: SpendWeek) -> String {
@@ -634,7 +721,7 @@ struct HomeSpendSection: View {
     private func weekColumn(_ day: SpendWeekDay, largest: Double) -> some View {
         var height: CGFloat = 0
         if let amount = day.amount, amount > 0, largest > 0 {
-            height = max(3, CGFloat(amount / largest) * 108)
+            height = max(3, CGFloat(amount / largest) * 92)
         }
         let shape = UnevenRoundedRectangle(
             cornerRadii: RectangleCornerRadii(topLeading: 5, bottomLeading: 0, bottomTrailing: 0, topTrailing: 5)
@@ -657,7 +744,11 @@ struct HomeSpendSection: View {
                     .frame(maxWidth: 22)
                     .frame(height: height)
             }
-            .frame(height: 136)
+            .frame(height: 116)
+            // 欄距是 0，各欄的底線會接成一條基準線
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Theme.line).frame(height: 1)
+            }
             Text(HomeSpendSection.weekNames[day.id])
                 .font(.system(size: noteSize, weight: day.isToday ? .heavy : .semibold))
                 .foregroundStyle(day.isToday ? Theme.today : Theme.text3)
@@ -694,13 +785,13 @@ struct HomeSpendSection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func bar(ratio: Double, color: Color) -> some View {
+    private func bar(ratio: Double, color: Color, height: CGFloat = 9) -> some View {
         GeometryReader { (proxy: GeometryProxy) in
-            RoundedRectangle(cornerRadius: 4.5)
+            RoundedRectangle(cornerRadius: height / 2)
                 .fill(color)
-                .frame(width: ratio > 0 ? max(9, proxy.size.width * CGFloat(min(ratio, 1))) : 0)
+                .frame(width: ratio > 0 ? max(height, proxy.size.width * CGFloat(min(ratio, 1))) : 0)
         }
-        .frame(height: 9)
+        .frame(height: height)
         .accessibilityHidden(true)
     }
 
@@ -708,15 +799,8 @@ struct HomeSpendSection: View {
 
     @ViewBuilder
     private var monthPanel: some View {
-        caption("月累計支出", monthLabel + "支出")
-        NumberText(value: monthTotal, font: .mtNumber(size: totalSize))
-        if let text = phoneNote {
-            // 一行放不下時金額整段換到下一行，字詞才不會從中間折開
-            ViewThatFits(in: .horizontal) {
-                note(text).lineLimit(1)
-                note(text.replacingOccurrences(of: "（", with: "\n（"))
-            }
-        }
+        // 左邊標題直接帶月份；右邊每句一行（最多兩句），筆數與金額不拆開
+        summaryHead(monthLabel + "支出", value: monthTotal, trailing: phoneNotes, inline: false)
         if buckets.isEmpty {
             note("本月尚無支出紀錄")
         } else {
@@ -726,54 +810,62 @@ struct HomeSpendSection: View {
 
     private var categoryList: some View {
         var sum: Double = 0
-        var largest: Double = 0
         for bucket in buckets {
             sum += bucket.amount
-            largest = max(largest, bucket.amount)
         }
-        return VStack(spacing: 12) {
+        // 100% ＝該月合計，占比才會跟支出頁一樣（有退款成負數的分類時，各條加總不等於合計）
+        var base: Double = sum
+        if let total = monthTotal, total > 0 { base = total }
+        return VStack(spacing: 10) {
             ForEach(buckets) { (bucket: HomeSpendBucket) in
-                categoryRow(bucket, share: sum > 0 ? bucket.amount / sum : 0, ratio: largest > 0 ? bucket.amount / largest : 0)
+                categoryRow(bucket, share: base > 0 ? bucket.amount / base : 0)
             }
         }
         .padding(.top, 4)
     }
 
-    /// 細橫條畫在深底上，要用亮色（Theme.tile 是放白字的深色塊底色，細條看不清）
-    private static func categoryColor(_ index: Int) -> Color {
-        let colors: [Color] = [Theme.accent, Theme.today, Theme.save, Theme.stale]
-        return colors[min(max(index, 0), colors.count - 1)]
+    /// 跟支出頁同一套分類顏色；併成的那一條（「其餘 N 類」「甲與乙」）用「其他」的顏色
+    private static func categoryColor(_ bucket: HomeSpendBucket) -> Color {
+        let merged: Bool = bucket.id == 3 && (bucket.name.hasPrefix("其餘") || bucket.name.contains("與"))
+        return SpendPalette.category(merged ? "其他" : bucket.name)
     }
 
-    private func categoryRow(_ bucket: HomeSpendBucket, share: Double, ratio: Double) -> some View {
+    private func categoryRow(_ bucket: HomeSpendBucket, share: Double) -> some View {
         let percent: String = Formats.percent(share * 100, amount: bucket.amount)
         let name: Text = Text(bucket.name)
             .font(.system(size: rowSize, weight: .semibold))
             .foregroundStyle(Theme.text)
         let amount: Text = Text(Formats.money(bucket.amount))
-            .font(.mtNumber(size: rowAmountSize))
+            .font(.mtNumber(size: categoryAmountSize))
             .foregroundStyle(Theme.text)
-        let pct: Text = Text(percent)
+        let pct = Text(percent)
             .font(.system(size: captionSize, weight: .semibold))
             .foregroundStyle(Theme.text3)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(width: percentWidth, alignment: .trailing)
         return VStack(alignment: .leading, spacing: 5) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     name.lineLimit(1)
                     Spacer(minLength: 0)
                     amount.lineLimit(1)
-                    pct.monospacedDigit().lineLimit(1).frame(minWidth: 40, alignment: .trailing)
+                    pct
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     name.fixedSize(horizontal: false, vertical: true)
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         amount.lineLimit(1).minimumScaleFactor(0.5)
-                        pct.monospacedDigit().lineLimit(1)
+                        Spacer(minLength: 0)
+                        pct
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            bar(ratio: ratio, color: HomeSpendSection.categoryColor(bucket.id))
+            // 條長＝占本月合計的比例，跟右邊的百分比同一個基準
+            bar(ratio: share, color: HomeSpendSection.categoryColor(bucket), height: 6)
+                .background(Theme.line.opacity(0.7), in: RoundedRectangle(cornerRadius: 3))
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(bucket.name + " " + Formats.money(bucket.amount) + " 元，占 " + percent)

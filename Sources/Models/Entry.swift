@@ -12,11 +12,12 @@ struct Entry: Identifiable {
     let matched: Bool
     let category: String
     let note: String
-    /// 以下四欄只有感應付款（捷徑動作）會填；空字串＝沒有，不寫進檔案
+    /// 以下四欄空字串＝沒有，不寫進檔案。merchant、card 只有感應付款會填
     var merchant: String = ""
+    /// 街道文字（不存座標）：感應付款、記帳畫面定位、捷徑動作「記帳」都可能填
     var place: String = ""
     var card: String = ""
-    /// "applepay"＝捷徑動作記的；手動記帳是空字串
+    /// "applepay"＝感應付款的捷徑動作；"shortcut"＝捷徑動作「記帳」；記帳畫面打的是空字串
     var source: String = ""
     /// "cash"／"card"；空字串＝舊資料沒有這欄，一律當現金
     var method: String = ""
@@ -24,6 +25,7 @@ struct Entry: Identifiable {
     static let methodCash: String = "cash"
     static let methodCard: String = "card"
     static let applePaySource: String = "applepay"
+    static let shortcutSource: String = "shortcut"
     var isApplePay: Bool { return source == Entry.applePaySource }
     /// 刷卡的錢還沒離開存款，要算進信用卡應繳。早期的感應付款沒有 method，靠 source 認
     var isCardPayment: Bool { return isApplePay || method == Entry.methodCard }

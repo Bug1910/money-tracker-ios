@@ -63,6 +63,21 @@ struct RootView: View {
         }
         // 要放在 sheet 外層，記帳面板的「取消」等系統按鈕才會吃到主色
         .tint(Theme.accent)
+        // moneytracker://add：直接開記帳
+        .onOpenURL { (url: URL) in
+            if url.scheme?.lowercased() == "moneytracker" && url.host?.lowercased() == "add" {
+                openAddFromOutside()
+            }
+        }
+        // 主畫面長按圖示的「記帳」。冷啟動時值已經是 true，訂閱當下就收得到
+        .onReceive(LaunchRouter.shared.$pendingAdd) { (pending: Bool) in
+            guard pending else { return }
+            // 晚一拍再改回 false：在通知當下改，會被原本那次寫入蓋掉
+            DispatchQueue.main.async {
+                LaunchRouter.shared.pendingAdd = false
+                openAddFromOutside()
+            }
+        }
         .onAppear {
             if store.folderName == nil { store.restoreSource() }
             if store.folderName != nil && store.snapshot == nil {
@@ -118,6 +133,22 @@ struct RootView: View {
                     // 被下一則提示取代時這個工作會被取消，不可把新的那則收掉
                     if !Task.isCancelled { store.nameToast = nil }
                 }
+        }
+    }
+
+    /// 從 App 外面開記帳（網址、長按圖示）：有別的面板開著時先收掉，等收完再開
+    @MainActor
+    private func openAddFromOutside() {
+        // 記帳畫面已經開著：不動它，也不收它上面的面板
+        if showAdd { return }
+        if !LaunchRouter.hasOpenPanel {
+            showAdd = true
+            return
+        }
+        LaunchRouter.shared.closePanels.send()
+        // 面板收合要一小段時間，同一拍就開會被系統擋掉
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            showAdd = true
         }
     }
 
@@ -181,7 +212,7 @@ struct RootView: View {
                     Spacer()
                     // 尺寸放在按鈕標籤裡面，整塊 64×44 都能點（放在按鈕外面只有兩個字可點）
                     Button {
-                        withAnimation(reduceMotion ? nil : .default) { store.undoRemove() }
+                        withAnimation(reduceMotion ? nil : Motion.segmentSwitch) { store.undoRemove() }
                     } label: {
                         Text("復原")
                             .font(.subheadline.weight(.semibold))
@@ -198,7 +229,7 @@ struct RootView: View {
             }
             dock
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: store.lastRemoved?.id)
+        .animation(reduceMotion ? nil : Motion.segmentSwitch, value: store.lastRemoved?.id)
     }
 
     private var dock: some View {

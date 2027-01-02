@@ -24,8 +24,8 @@ enum RecentEntries {
 
     static func total(_ entries: [Entry]) -> Double {
         var sum: Double = 0
-        // 退款不計，跟「今日花費」同一個口徑
-        for entry in entries where entry.amount > 0 { sum += entry.amount }
+        // 各筆淨額：退款是負數，一起加；金額待補的不算
+        for entry in entries where !entry.isAmountMissing { sum += entry.amount }
         return sum
     }
 
@@ -67,7 +67,7 @@ struct RecentEntriesSheet: View {
                         emptyState
                     } else {
                         list(todayList: todayList, earlierList: earlierList)
-                            .animation(reduceMotion ? nil : .default, value: ids)
+                            .animation(reduceMotion ? nil : Motion.segmentSwitch, value: ids)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -76,6 +76,10 @@ struct RecentEntriesSheet: View {
             .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("記帳紀錄")
             .navigationBarTitleDisplayMode(.inline)
+            // 大字級時捲上來的列不可透過導覽列疊在標題上
+            .toolbarBackground(Theme.bg, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .modifier(HardTopEdge())
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
@@ -109,11 +113,12 @@ struct RecentEntriesSheet: View {
 
     private func list(todayList: [Entry], earlierList: [Entry]) -> some View {
         List {
-            // 「今日　合計」是清單裡的一列，不是區段標頭：捲到舊帳時它跟著捲走，置頂的換成「先前紀錄」，
+            // 「今日記帳　合計」是清單裡的一列，不是區段標頭：捲到舊帳時它跟著捲走，置頂的換成「先前紀錄」，
             // 舊帳才不會看起來像今天的；一般的列在刪除、復原後一定跟著更新（置頂標頭不會）
             Section {
                 todayHeader(todayList, all: todayList + earlierList)
-                    .listRowBackground(Color.clear)
+                    // 不透明底：別的列捲動時不會透出來疊在一起
+                    .listRowBackground(Theme.bg)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 0, trailing: 16))
             }
@@ -155,24 +160,24 @@ struct RecentEntriesSheet: View {
         .contentMargins(.top, 0, for: .scrollContent)
     }
 
-    /// 清單最上面的「今日　合計」；有金額待補或待同步時下面才有說明，各一行
+    /// 清單最上面的「今日記帳　合計」；有金額待補或待同步時下面才有說明，各一行
     private func todayHeader(_ todayList: [Entry], all: [Entry]) -> some View {
         // 只有一筆時合計等於那一列的金額，不重複列
         var sum: String? = nil
         if todayList.count >= 2 {
-            sum = "合計 " + Formats.money(RecentEntries.total(todayList))
+            sum = "合計 " + Formats.signed(RecentEntries.total(todayList))
         }
         let missing: Int = todayList.filter { (e: Entry) -> Bool in e.isAmountMissing }.count
         let waiting: Int = all.filter { (e: Entry) -> Bool in store.isPending(e) }.count
         return VStack(alignment: .leading, spacing: 4) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
-                    Text("今日")
+                    Text("今日記帳").lineLimit(1)
                     Spacer(minLength: 8)
-                    if let text = sum { Text(text).monospacedDigit() }
+                    if let text = sum { Text(text).monospacedDigit().lineLimit(1) }
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("今日")
+                    Text("今日記帳")
                     if let text = sum { Text(text).monospacedDigit() }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -228,7 +233,7 @@ struct RecentEntriesSheet: View {
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 if !snapshot.isMatched(entry) {
                     Button(role: .destructive) {
-                        withAnimation(reduceMotion ? nil : .default) { store.remove(entry) }
+                        withAnimation(reduceMotion ? nil : Motion.segmentSwitch) { store.remove(entry) }
                     } label: {
                         Label("刪除", systemImage: "trash")
                     }
@@ -276,14 +281,26 @@ struct RecentEntriesSheet: View {
         VStack(spacing: 0) {
             if let removed = store.lastRemoved {
                 UndoBar(text: removed.deletedText) {
-                    withAnimation(reduceMotion ? nil : .default) { store.undoRemove() }
+                    withAnimation(reduceMotion ? nil : Motion.segmentSwitch) { store.undoRemove() }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: store.lastRemoved?.id)
+        .animation(reduceMotion ? nil : Motion.segmentSwitch, value: store.lastRemoved?.id)
+    }
+}
+
+/// iOS 26 預設的柔化邊緣是半透明的，導覽列底下改用硬邊緣
+private struct HardTopEdge: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.hard, for: .top)
+        } else {
+            content
+        }
     }
 }
 

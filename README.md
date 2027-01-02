@@ -3,7 +3,16 @@
 一個只給自己用的記帳 App。電腦端程式把帳本算成 `snapshot.json`，放在雲端硬碟資料夾；
 手機 App 讀它、顯示數字，並把手動記帳寫進同資料夾的 `entries.json`，電腦端再配對進帳本。
 
-## 它在做什麼（v22，2027-01-02）
+## 它在做什麼（v23，2027-01-03）
+
+v23（2027-01-03）更新：
+- **記帳更省事**：打開記帳畫面預設就是「餐飲・現金」，上面一排快捷分類（常用的幾類＋「更多」列出全部分類）、一排常用金額（同一分類記過的金額，點一下就填好）、「現金｜刷卡」切換，下面是數字鍵與寫著金額的「儲存 N」。常見的一筆按 3 下（記帳 → 常用金額 → 儲存）。
+- **記位置**：今天的記帳會把當下的街道寫進記帳檔既有的 `place` 欄位（金額下面的膠囊顯示「定位中／地點 ○○／不記錄位置／未取得位置」，點一下這筆就不記）。存檔當下街道還沒查到就先存，查到後只補那一筆。補記舊日期不帶位置。
+- **不用打開 App 也能記**：新的捷徑動作「記帳」（`AddEntryIntent`，輸入金額，存成餐飲・現金，可由捷徑把地點傳進來）；網址 `moneytracker://add` 與長按 App 圖示的「記帳」直接開到記帳畫面。
+- **支出頁三個畫面重新設計**：「本月」（合計與較上月同期、各分類橫條）、「近三個月」（每月合計與分類對比）、「固定扣款」（每月合計卡＋已扣／待扣進度條、待扣與已扣兩組、金額或日期對不上的標「待核對」，點開看明細）。同一個分類在首頁與支出頁用同一個顏色。
+- **首頁重排**：扣卡後餘額大字；今日花費與發薪前可使用並排兩張小卡；今日記帳列；儲蓄進度環；支出分析（單日｜單週｜單月）與資產走勢變矮。
+- **共用規格**：全 App 的金額字級、卡片圓角與內距、標籤、分段切換、動畫時間收進 `Components.swift` 的 `Spec`／`Motion`。
+- **新 App 圖示**：深藍底的皮夾、錢幣與走勢線（向量原稿 `Config/AppIcon.svg`）。
 
 v22（2027-01-02）更新：只修實機看到的用字與排版（手機記帳三處標示一致、分類明細分行並顯示時間、店名不再自動縮小、列高一致、短提示不蓋住清單、支出頁月份分頁字樣、「已記錄」時按鍵變淡、店名提示用字）。
 
@@ -30,12 +39,12 @@ v12 更新：首頁最大的數字改成「目前餘額」，下面的小字點�
 
 | 分頁 | 內容 |
 |---|---|
-| 首頁 | 標題列（資料不是今天時右側標「資料日期 MM/DD」），下面四張卡：① 目前餘額（大字，存款扣除卡費）＋可切換小字：發薪前還可使用與距發薪日（天數照手機日期算）／今日已花，卡內有「今日記帳」列，點開是記帳紀錄面板（左滑可刪除、可復原） ② 本週生活費（使用金額／額度橫條；超過額度時收掉） ③ 儲蓄目標橫條 ④ 支出分布（本月圓餅與清單） |
-| 支出 | 切換「本月」（各分類長條）／「近三個月」（各分類並排）／「固定扣款」（每月合計與逐筆核對結果）；沒有分類的顯示「未分類」 |
+| 首頁 | 標題列（資料不是今天時右側標「資料日期 MM/DD」）；扣卡後餘額（大字，存款合計減信用卡應繳）；今日花費與發薪前可使用兩張小卡；「今日記帳」列，點開是記帳紀錄面板（左滑可刪除、可復原）；儲蓄進度環；支出分析（單日｜單週｜單月，點某一天看逐筆明細）；資產走勢 |
+| 支出 | 切換「本月」（合計、較上月同期、各分類橫條，分類可點進明細）／「近三個月」（每月合計與分類對比）／「固定扣款」（每月合計、已扣與待扣、待核對的項目）；沒有分類的顯示「未分類」 |
 | 事項 | 待處理、近期帳單（逾期不用紅色，以「逾期 N 天」標示）、待確認、訂閱、帳戶更新 |
 | 設定 | 選資料來源（一個資料夾，或分別選資料檔與記帳檔）、資料更新時間、補寫還沒進雲端的記帳、版本、紀錄（預設收合） |
 
-記帳＝只打金額：按「記帳」→ 大數字鍵盤輸入金額（例如 12,345）→ 按「儲存」（兩步）。分類、日期、備註、必要支出是數字鍵上方的四顆按鈕，要補才點。
+記帳＝只打金額：按「記帳」→ 點常用金額或用大數字鍵盤輸入 → 按「儲存 N」。預設餐飲・現金・今天・當下位置；要改分類點快捷分類或「更多」，要改付款方式點「現金｜刷卡」，備註、日期、必要支出在右上角「備註・日期」。
 存下去先進手機本機佇列，再補寫雲端資料夾的 `entries.json`（寫不進去也不會丟，之後自動補）。
 App 只寫 `entries.json` 與 `merchant_names.json`，**絕不改 `snapshot.json`**。
 
@@ -57,21 +66,32 @@ App 只寫 `entries.json` 與 `merchant_names.json`，**絕不改 `snapshot.json
 | `Sources/Models/FolderStore.swift` | 記住資料來源（資料夾模式或檔案模式）、讀快照、記帳先進本機佇列再補寫 entries.json、刪除／復原 |
 | `Sources/Models/CardPayment.swift` | 刷卡紀錄的翻譯員：把捷徑丟來的「NT$1,234.00」之類文字整理成金額與單行文字 |
 | `Sources/Intents/AddCardPaymentIntent.swift` | 給「捷徑」App 的收單窗口：感應付款當下把金額、店家、卡片、地點交進來，App 不用打開就記好 |
+| `Sources/Intents/AddEntryIntent.swift` | 另一個收單窗口：捷徑動作「記帳」，只交金額（地點可由捷徑帶進來），存成餐飲・現金，App 不用打開 |
+| `Sources/Models/QuickPicks.swift` | 記帳畫面的小抄：從記過的帳挑出常用分類與各分類的常用金額，並給每個分類一個圖示 |
+| `Sources/Models/LocationProvider.swift` | 問路的人：記帳時向系統要目前位置、換成街道名；查不到或沒授權就說「未取得」，不擋記帳 |
+| `Sources/Models/LaunchRouter.swift` | 門口的引導員：從網址 `moneytracker://add`、長按圖示「記帳」進來時，通知畫面直接開記帳 |
+| `Sources/Models/HomeTrend.swift` | 首頁圖表的量尺：算縱軸範圍（差幾元時線不會從頂掉到底）與迷你走勢線的點 |
 | `Sources/Models/AppLog.swift` | App 自己的日誌（Documents/logs，留 7 天，不記金額店名帳號） |
-| `Sources/Views/RootView.swift` | 四分頁骨架、底部「記帳」按鈕、刪除後的「復原」 |
+| `Sources/Views/RootView.swift` | 四分頁骨架、底部「記帳」按鈕、刪除後的「復原」、從外面進來時開記帳畫面 |
 | `Sources/Views/HomeView.swift` | 首頁 |
+| `Sources/Views/HomeParts.swift` | 首頁的小零件（迷你走勢線、並排兩張小卡、今日記帳列、儲蓄進度環） |
+| `Sources/Views/HomeSpendSection.swift` | 首頁「支出分析」（單日｜單週｜單月）與當日逐筆明細 |
+| `Sources/Views/HomeTrendSection.swift` | 首頁「資產走勢」折線 |
 | `Sources/Models/CategoryDetail.swift` | 分類明細的整理員：挑出某月某分類的每一筆與尚未配對的手機記帳（只讀不寫） |
 | `Sources/Views/CategoryDetailView.swift` | 分類明細頁（合計、日期方塊清單、手機記帳） |
 | `Sources/Models/MerchantNames.swift` | 店名名冊：帳單名稱對到自己打的店名，含合併規則、輸入檢查、手機本機存檔 |
 | `Sources/Views/MerchantNameSheet.swift` | 命名膠囊與編輯店名的底部面板 |
-| `Sources/Views/SpendView.swift` | 支出頁（本月／近三個月圖表、固定扣款切換） |
+| `Sources/Views/SpendView.swift` | 支出頁（本月／近三個月／固定扣款切換與各卡片） |
+| `Sources/Views/SpendCharts.swift` | 支出頁的圖（本月累計線、分類佔比橫條、近三個月直條與分類對比）與分類顏色的唯一來源 `SpendPalette` |
 | `Sources/Views/RecentEntriesView.swift` | 首頁「今日記帳」列、記帳紀錄面板（左滑刪除、復原） |
-| `Sources/Views/FixedChargesView.swift` | 固定扣款清單（支出頁第三個切換） |
+| `Sources/Views/FixedChargesView.swift` | 固定扣款頁（合計卡、進度條、待扣與已扣兩組；支出頁第三個切換） |
+| `Sources/Views/FixedChargeRows.swift` | 固定扣款的每一列與展開明細（放不下時自動換排法） |
 | `Sources/Views/ItemsView.swift` | 事項頁 |
-| `Sources/Views/AddEntryView.swift` | 記帳畫面（大數字鍵盤，只打金額） |
+| `Sources/Views/AddEntryView.swift` | 記帳畫面（快捷分類、常用金額、位置膠囊、現金｜刷卡、大數字鍵盤；版面依螢幕高度與字級分配） |
 | `Sources/Views/SettingsView.swift` | 設定頁（第四個分頁） |
-| `Sources/Views/Components.swift` | 共用小零件＋色票 `Theme`（名字對應 Assets 的 Color Set） |
-| `Sources/Assets.xcassets` | App 圖示（目前是純色佔位）＋ 14 組 `mt_*` 顏色（淺色／深色各一）：其中 11 組的 WCAG 實算見 DESIGN_v2 第 8 節；`mt_bar1`～`mt_bar3` 是支出頁近三個月長條圖用色（未列在第 8 節） |
+| `Sources/Views/Components.swift` | 共用小零件＋色票 `Theme`（名字對應 Assets 的 Color Set）＋共用規格 `Spec`（字級、圓角、內距）與 `Motion`（動畫時間） |
+| `Config/AppIcon.svg` | App 圖示的向量原稿（皮夾、錢幣、走勢線；沒有文字與貨幣符號） |
+| `Sources/Assets.xcassets` | App 圖示（1024×1024，由上面的原稿輸出）＋ `mt_*` 顏色組（名字對應 `Theme`）：早期 11 組的 WCAG 實算見 DESIGN_v2 第 8 節 |
 | `.github/workflows/build_ipa.yml` | 雲端 Mac 編譯出 IPA |
 
 ## 怎麼編譯

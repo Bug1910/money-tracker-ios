@@ -18,7 +18,7 @@ struct SettingsView: View {
     @State private var showErrorDetail = false
 
     /// 版本日期：發新版時跟 project.yml 的版本號一起改
-    private static let releaseDate: String = "2027-01-02"
+    private static let releaseDate: String = "2027-01-03"
 
     private var versionText: String {
         let info: [String: Any] = Bundle.main.infoDictionary ?? [:]
@@ -44,6 +44,17 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        settingsStack
+            // 從外面開記帳時，開著的檔案選擇器要先收掉
+            .onReceive(LaunchRouter.shared.closePanels) { (_: Void) in
+                pickingFolder = false
+                pickingSnapshot = false
+                pickingEntries = false
+                pickingNames = false
+            }
+    }
+
+    private var settingsStack: some View {
         NavigationStack {
             List {
                 Section {

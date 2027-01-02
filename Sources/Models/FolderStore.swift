@@ -309,6 +309,7 @@ final class FolderStore: ObservableObject {
             self.snapshot = result.snapshot
             self.entries = result.entries
             self.readAt = Date()
+            FolderStore.saveNecessaryNames(result.snapshot)
             AppLog.write("讀取完成 記帳筆數 " + String(result.entries.count))
             self.showInfo("讀取完成")
             if let entriesError = result.entriesError {
@@ -330,7 +331,7 @@ final class FolderStore: ObservableObject {
 
     /// 記一筆。立刻回傳（畫面可以馬上顯示成功）；寫雲端資料夾在背景做，失敗會留在佇列等下次。
     @discardableResult
-    func record(amount: Int, necessary: Bool, category: String, note: String, date: Date, method: String) -> Entry {
+    func record(amount: Int, necessary: Bool, category: String, note: String, date: Date, method: String, place: String = "") -> Entry {
         let now = Date()
         let entry = Entry(
             id: UUID().uuidString,
@@ -341,6 +342,7 @@ final class FolderStore: ObservableObject {
             matched: false,
             category: category,
             note: note,
+            place: place,
             method: method
         )
         pending.append(entry)
@@ -348,6 +350,82 @@ final class FolderStore: ObservableObject {
         AppLog.write("記帳暫存 待寫入 " + String(pending.count) + " 筆")
         flushPending()
         return entry
+    }
+
+    /// 存檔後才查到街道：只補 id 那一筆、只在它還沒有地點時補；那筆已刪除就什麼都不做
+    func fillPlace(id: String, place: String) {
+        if place.isEmpty { return }
+        // 還在佇列：改佇列那份，之後補寫就帶著地點
+        if let index = pending.firstIndex(where: { (e: Entry) -> Bool in e.id == id && e.place.isEmpty }) {
+            pending[index].place = place
+            FolderStore.savePending(pending)
+        }
+        if let index = entries.firstIndex(where: { (e: Entry) -> Bool in e.id == id && e.place.isEmpty }) {
+            entries[index].place = place
+        }
+        guard let src = try? resolveSource(), let url = src.entriesURL else { return }
+        let mustExist: Bool = src.isFile
+        // 跟補寫同一條序列佇列：正在寫入中的那一批寫完才輪到這裡
+        ioQueue.async {
+            let started = src.begin()
+            let result = Result<[Entry]?, Error>(catching: { () throws -> [Entry]? in
+                return try FolderStore.setPlace(url, id: id, place: place, mustExist: mustExist)
+            })
+            Source.end(started)
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let list):
+                    if let list = list {
+                        self.entries = list
+                        AppLog.write("記帳地點已補寫")
+                    }
+                case .failure(let error):
+                    AppLog.writeError("補寫地點", error)
+                }
+            }
+        }
+    }
+
+    /// 捷徑動作「記帳」：先進本機佇列，回 false＝沒寫進手機（呼叫端接著用 flushAndWait 補寫）
+    func recordShortcut(amount: Int, category: String, place: String, method: String, now: Date = Date()) -> Bool {
+        let entry = Entry(
+            id: UUID().uuidString,
+            amount: Double(amount),
+            necessary: isNecessaryCategory(category),
+            date: Formats.dayString(now),
+            createdAt: Formats.stampString(now),
+            matched: false,
+            category: category,
+            note: "",
+            place: place,
+            source: Entry.shortcutSource,
+            method: method
+        )
+        pending.append(entry)
+        if !FolderStore.savePending(pending) {
+            pending.removeLast()
+            return false
+        }
+        AppLog.write("捷徑記帳暫存 待寫入 " + String(pending.count) + " 筆")
+        return true
+    }
+
+    /// 背景啟動時還沒讀快照，所以「哪些分類是必要支出」另外記一份在手機
+    private static let necessaryNamesKey = "necessaryCategoryNames"
+
+    private static func saveNecessaryNames(_ snapshot: Snapshot) {
+        var names: Set<String> = []
+        for month in snapshot.months {
+            for item in month.categories where item.necessary {
+                names.insert(item.name)
+            }
+        }
+        UserDefaults.standard.set(Array(names), forKey: necessaryNamesKey)
+    }
+
+    private func isNecessaryCategory(_ name: String) -> Bool {
+        let names: [String] = UserDefaults.standard.stringArray(forKey: FolderStore.necessaryNamesKey) ?? []
+        return names.contains(name)
     }
 
     enum CardPaymentResult {
@@ -766,6 +844,21 @@ final class FolderStore: ObservableObject {
                 return (dict["matched"] as? Bool) == true
             }
         })
+    }
+
+    /// 幫記帳檔裡 id 那一筆補 place，其他筆與其他欄位原樣保留。
+    /// 檔案裡沒有這筆（還沒寫入或已刪除）或已經有地點時不寫，回 nil
+    static func setPlace(_ url: URL, id: String, place: String, mustExist: Bool) throws -> [Entry]? {
+        let needed: Bool = try readEntries(url).contains(where: { (e: Entry) -> Bool in e.id == id && e.place.isEmpty })
+        if !needed { return nil }
+        try updateEntriesFile(url, mustExist: mustExist, transform: { (list: [Any]) -> [Any] in
+            return list.map { (item: Any) -> Any in
+                guard var dict = item as? [String: Any], (dict["id"] as? String) == id else { return item }
+                dict["place"] = place
+                return dict
+            }
+        })
+        return try readEntries(url)
     }
 
     // MARK: - 本機待寫入佇列（App 私有資料夾，不進雲端）

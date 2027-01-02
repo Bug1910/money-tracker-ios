@@ -154,7 +154,7 @@ struct ItemsView: View {
     /// 固定扣款入口：有不符就寫項數，整列點了到支出頁的固定扣款清單。中性色，不用警示色
     private var fixedChargesRow: some View {
         var mismatch: Int = 0
-        for charge in snapshot.fixedCharges where charge.mismatchLabel != nil {
+        for charge in snapshot.fixedCharges where charge.reviewLabel != nil {
             mismatch += 1
         }
         let title: String = mismatch > 0 ? "扣款待核對 \(mismatch) 項" : "無待核對項目"

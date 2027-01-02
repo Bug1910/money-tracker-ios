@@ -4,6 +4,7 @@
 // - 本月剩餘（BudgetFigures）：只扣「本月、未配對、非必要」（必要的已在預算裡）
 // - 可動用（LiquidFigures）：扣「本月、未配對」全部（現金已經出去了，不分必要／非必要）
 // - v8 首頁（HomeFigures）：目前餘額、儲蓄目標、今日已花
+// - 單月支出（MonthSpend）：支出頁的合計、分類、累計走勢，手機未配對記帳一併算進去
 import Foundation
 
 enum BudgetStatus {
@@ -16,7 +17,7 @@ enum BudgetStatus {
 struct UnsyncedEntries {
     let necessary: Double
     let other: Double
-    /// 其中「今天」記的合計（已含在 necessary／other 裡，不重複加）
+    /// 「今天」記的合計，給今日花費用：含退款（負數），跟支出頁同一套；其他欄位不含退款
     let today: Double
     /// 其中刷卡的合計（同樣已含在 necessary／other 裡）
     let card: Double
@@ -32,12 +33,13 @@ struct UnsyncedEntries {
         var card: Double = 0
         let todayKey: String = Formats.dayString(now)
         for entry in entries {
-            // 退款（負數）只列在清單，不計算：電腦端不收，銀行退款入帳時才反映
-            if snapshot.isMatched(entry) || entry.amount <= 0 { continue }
+            if snapshot.isMatched(entry) || entry.amount == 0 { continue }
             let isToday: Bool = entry.date == todayKey
             // 今天記的一律算（現金今天就出去了），其他日期只算快照當月
             if !monthKey.isEmpty && !entry.date.hasPrefix(monthKey) && !isToday { continue }
             if isToday { today += entry.amount }
+            // 退款不動餘額與可動用：電腦端不收，銀行退款入帳時才反映
+            if entry.amount < 0 { continue }
             if entry.isCardPayment { card += entry.amount }
             if entry.necessary {
                 necessary += entry.amount
@@ -46,19 +48,6 @@ struct UnsyncedEntries {
             }
         }
         return UnsyncedEntries(necessary: necessary, other: other, today: today, card: card)
-    }
-
-    /// 支出合計與支出分布只有電腦端帳本的數字；回傳「未含 N 筆待對帳支出（金額）」，該月（"yyyy-MM"）沒有未配對記帳就是 nil
-    static func excludedNote(snapshot: Snapshot, entries: [Entry], month: String) -> String? {
-        if month.isEmpty { return nil }
-        var count: Int = 0
-        var sum: Double = 0
-        for entry in entries where !snapshot.isMatched(entry) && entry.amount > 0 && entry.date.hasPrefix(month) {
-            count += 1
-            sum += entry.amount
-        }
-        if count == 0 { return nil }
-        return "未含 \(count) 筆待對帳支出（" + Formats.money(sum) + "）"
     }
 }
 
@@ -274,6 +263,182 @@ enum HomeCalc {
         }
         list.append(HomeSpendBucket(id: 3, name: name, amount: merged))
         return list
+    }
+}
+
+// MARK: - 單月支出（帳本＋手機未配對記帳）
+
+/// 某月的一個分類，已經疊上手機記帳
+struct MonthCategorySpend: Identifiable {
+    /// 已經過 Formats.category
+    let name: String
+    let amount: Double
+    /// 其中手機記帳的部分（退款是負的）；0 ＝ 全部來自帳本
+    let phoneAmount: Double
+    /// 0～100；合計不是正數就沒有占比
+    let pct: Double?
+    let necessary: Bool
+    var id: String { name }
+}
+
+/// 累計走勢的一點
+struct SpendCumulativePoint: Identifiable {
+    /// 幾號
+    let day: Int
+    let total: Double
+    var id: Int { day }
+}
+
+/// 「某個月花了多少」的唯一算法：快照給的數字，加上電腦還沒配對的手機記帳（金額待補不算，退款照扣）。
+/// 用法：MonthSpend.make(snapshot:entries:month:)，month 是 "yyyy-MM"；合計看 total、分類看 categories
+struct MonthSpend {
+    let month: String
+    let total: Double
+    /// 金額大到小；含金額為 0 或負的分類，畫面自己決定列不列
+    let categories: [MonthCategorySpend]
+    let phoneCount: Int
+    let phoneTotal: Double
+    /// 金額待補、沒算進合計的筆數
+    let missingCount: Int
+    /// 幾號 → 當天支出
+    let daily: [Int: Double]
+    /// 資料到幾號（過完的月份是月底）；什麼資料都沒有是 nil
+    let cutoffDay: Int?
+    let daysInMonth: Int
+    /// 有沒有逐日資料可以畫走勢。舊快照的月份只有合計，只拿手機記帳畫會讓人誤會
+    let hasDailyData: Bool
+    /// 有沒有銀行的逐日資料。跨月後只有手機記帳時是 false，不能拿去跟完整的月份比
+    let hasBankDaily: Bool
+
+    /// 累計走勢的點（1 號到資料截止日）
+    var points: [SpendCumulativePoint] {
+        guard hasDailyData, let cut = cutoffDay, cut >= 1 else { return [] }
+        var list: [SpendCumulativePoint] = []
+        var running: Double = 0
+        for day in 1...cut {
+            running += daily[day] ?? 0
+            list.append(SpendCumulativePoint(day: day, total: running))
+        }
+        return list
+    }
+
+    /// 1 號到某一天（含）的合計
+    func sum(through day: Int) -> Double {
+        var result: Double = 0
+        for (key, value) in daily where key <= day {
+            result += value
+        }
+        return result
+    }
+
+    /// 與前一個月同一天為止相比，正數是比較多；任一邊沒有銀行逐日資料是 nil
+    func delta(from previous: MonthSpend) -> Double? {
+        guard hasBankDaily, previous.hasBankDaily, let cut = cutoffDay else { return nil }
+        // 整個月都過完就比整個月，否則二月只會比到一月的 28 號
+        let until: Int = cut >= daysInMonth ? previous.daysInMonth : min(cut, previous.daysInMonth)
+        return sum(through: cut) - previous.sum(through: until)
+    }
+
+    func amount(of name: String) -> Double {
+        return categories.first(where: { (c: MonthCategorySpend) -> Bool in c.name == name })?.amount ?? 0
+    }
+
+    func phoneAmount(of name: String) -> Double {
+        return categories.first(where: { (c: MonthCategorySpend) -> Bool in c.name == name })?.phoneAmount ?? 0
+    }
+
+    /// 快照的月份，加上比快照新、只有手機記帳的月份（舊到新）。跨月後快照還沒更新時，新記的帳才看得到
+    static func monthKeys(snapshot: Snapshot, entries: [Entry]) -> [String] {
+        let base: [String] = snapshot.months.map { (m: Snapshot.MonthBlock) -> String in m.month }
+        guard let latest = base.max() else { return base }
+        var extra: Set<String> = []
+        for entry in entries where !snapshot.isMatched(entry) && entry.amount != 0 && entry.date.count == 10 {
+            let key: String = String(entry.date.prefix(7))
+            if key > latest { extra.insert(key) }
+        }
+        return base + extra.sorted()
+    }
+
+    /// "2027-01" 的前一個月是 "2026-12"；格式不對是空字串
+    static func previousKey(_ key: String) -> String {
+        let parts: [Substring] = key.split(separator: "-")
+        guard parts.count == 2, let year = Int(parts[0]), let number = Int(parts[1]) else { return "" }
+        if number <= 1 { return String(format: "%04d-12", year - 1) }
+        return String(format: "%04d-%02d", year, number - 1)
+    }
+
+    static func make(snapshot: Snapshot, entries: [Entry], month: String, now: Date = Date()) -> MonthSpend {
+        let block: Snapshot.MonthBlock? = snapshot.months.first(where: { (m: Snapshot.MonthBlock) -> Bool in m.month == month })
+        let mine: [Entry] = entries.filter { (e: Entry) -> Bool in
+            !month.isEmpty && e.date.hasPrefix(month) && !snapshot.isMatched(e)
+        }
+        let counted: [Entry] = mine.filter { (e: Entry) -> Bool in !e.isAmountMissing }
+        var phoneTotal: Double = 0
+        for entry in counted { phoneTotal += entry.amount }
+        let total: Double = (block?.spending ?? 0) + phoneTotal
+
+        var amounts: [String: Double] = [:]
+        var phoneAmounts: [String: Double] = [:]
+        var snapshotPct: [String: Double] = [:]
+        var necessary: [String: Bool] = [:]
+        var fromSnapshot: Set<String> = []
+        for item in block?.categories ?? [] {
+            let name: String = Formats.category(item.name)
+            fromSnapshot.insert(name)
+            amounts[name, default: 0] += item.amount
+            if let pct = item.pct { snapshotPct[name, default: 0] += pct }
+            necessary[name] = (necessary[name] ?? false) || item.necessary
+        }
+        for entry in counted {
+            let name: String = Formats.category(entry.category)
+            amounts[name, default: 0] += entry.amount
+            phoneAmounts[name, default: 0] += entry.amount
+            // 快照沒有這一類時，整類都是必要支出才標「必要」
+            if !fromSnapshot.contains(name) { necessary[name] = (necessary[name] ?? true) && entry.necessary }
+        }
+        var categories: [MonthCategorySpend] = []
+        for (name, amount) in amounts {
+            var pct: Double? = total > 0 ? amount / total * 100 : nil
+            // 沒有手機記帳的月份沿用電腦端算的占比
+            if counted.isEmpty, let given = snapshotPct[name] { pct = given }
+            categories.append(MonthCategorySpend(name: name, amount: amount, phoneAmount: phoneAmounts[name] ?? 0, pct: pct, necessary: necessary[name] ?? false))
+        }
+        categories.sort { (a: MonthCategorySpend, b: MonthCategorySpend) -> Bool in
+            if a.amount != b.amount { return a.amount > b.amount }
+            return a.name < b.name
+        }
+
+        var daily: [Int: Double] = [:]
+        var hasBankDaily: Bool = false
+        for day in block?.daily ?? [] {
+            guard let value = day.spending, day.date.hasPrefix(month), let number = Int(String(day.date.suffix(2))) else { continue }
+            daily[number, default: 0] += value
+            hasBankDaily = true
+        }
+        for entry in counted {
+            guard let number = Int(String(entry.date.suffix(2))) else { continue }
+            daily[number, default: 0] += entry.amount
+        }
+
+        var length: Int = 31
+        if let first = SpendDates.date(month + "-01"),
+           let range = Calendar(identifier: .gregorian).range(of: .day, in: .month, for: first) {
+            length = range.count
+        }
+        let generated: String = snapshot.generatedAt ?? ""
+        var cutoff: Int? = nil
+        if generated.count == 10 && String(generated.prefix(7)) > month {
+            cutoff = length
+        } else {
+            var last: Int = daily.keys.max() ?? 0
+            if generated.count == 10 && generated.hasPrefix(month) { last = max(last, Int(String(generated.suffix(2))) ?? 0) }
+            let todayKey: String = Formats.dayString(now)
+            if todayKey.hasPrefix(month) { last = min(last, Int(String(todayKey.suffix(2))) ?? last) }
+            if last > 0 { cutoff = min(last, length) }
+        }
+
+        let hasDaily: Bool = block == nil ? !counted.isEmpty : hasBankDaily
+        return MonthSpend(month: month, total: total, categories: categories, phoneCount: counted.count, phoneTotal: phoneTotal, missingCount: mine.count - counted.count, daily: daily, cutoffDay: cutoff, daysInMonth: length, hasDailyData: hasDaily, hasBankDaily: hasBankDaily)
     }
 }
 
@@ -534,7 +699,7 @@ struct SpendSeries {
             }
         }
         var phone: [String: Double] = [:]
-        for entry in entries where !snapshot.isMatched(entry) && entry.amount > 0 {
+        for entry in entries where !snapshot.isMatched(entry) && entry.amount != 0 {
             phone[entry.date, default: 0] += entry.amount
         }
         let todayKey: String = Formats.dayString(now)

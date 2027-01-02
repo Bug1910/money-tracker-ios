@@ -1,5 +1,5 @@
 // 角色：分類明細頁（支出頁「本月」點某一類進來）。上面是月份、分類金額與筆數；
-// 有手機記帳就先列（剛記的那筆一進來就看得到，但不加進上方金額），下面是依日期新到舊的帳本明細。
+// 有手機記帳就先列（剛記的那筆一進來就看得到，金額也算進上方合計），下面是依日期新到舊的帳本明細。
 import SwiftUI
 
 struct CategoryDetailView: View {
@@ -10,7 +10,6 @@ struct CategoryDetailView: View {
     /// 正在命名的那一家
     @State private var naming: MerchantNameTarget? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .largeTitle) private var totalSize: CGFloat = 44
     @ScaledMetric(relativeTo: .body) private var dateBoxSize: CGFloat = 46
 
     var body: some View {
@@ -29,9 +28,12 @@ struct CategoryDetailView: View {
         .background(Theme.bg.ignoresSafeArea())
         .navigationTitle(selection.category)
         .navigationBarTitleDisplayMode(.inline)
+        // 支出頁自己畫標題、藏了導覽列；這頁要有返回鍵
+        .toolbar(.visible, for: .navigationBar)
         .modifier(SolidNavigationBar())
         // App 用自畫的底部列，推進來的頁也要把系統分頁列藏起來
         .toolbar(.hidden, for: .tabBar)
+        .onReceive(LaunchRouter.shared.closePanels) { (_: Void) in naming = nil }
         .sheet(item: $naming) { (target: MerchantNameTarget) in
             MerchantNameSheet(store: store, target: target, sameCount: store.snapshot?.itemCount(raw: target.raw) ?? 0)
         }
@@ -65,8 +67,8 @@ struct CategoryDetailView: View {
             Text(monthLabel)
                 .font(.subheadline)
                 .foregroundStyle(Theme.text2)
-            Text(Formats.money(detail.categoryAmount))
-                .font(.mtNumber(size: totalSize, weight: .heavy))
+            Text(detail.totalAmount.map { (value: Double) -> String in Formats.signed(value) } ?? "—")
+                .specFont(.amount)
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
@@ -104,14 +106,16 @@ struct CategoryDetailView: View {
 
     private func phoneSection(_ list: [Entry]) -> some View {
         let hasPending: Bool = list.contains { (e: Entry) -> Bool in store.isPending(e) }
+        let missing: Int = list.filter { (e: Entry) -> Bool in e.isAmountMissing }.count
         return VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 sectionTitle("手機記帳")
-                Text("尚未計入上方合計")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Theme.text2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 4)
+                if missing < list.count {
+                    sectionNote("已計入上方合計")
+                }
+                if missing > 0 {
+                    sectionNote("金額待補 \(missing) 筆，未計入合計")
+                }
             }
             card(list) { (entry: Entry) in
                 phoneRow(entry)
@@ -189,6 +193,14 @@ struct CategoryDetailView: View {
         case plain
         case unnamed
         case named
+    }
+
+    private func sectionNote(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Theme.text2)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 4)
     }
 
     private func sectionTitle(_ text: String) -> some View {

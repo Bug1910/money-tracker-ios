@@ -261,13 +261,16 @@ struct Snapshot: Decodable {
     struct AssetDay: Decodable {
         let date: String
         let total: Double?
+        /// 當天的存款合計；舊快照沒有
+        let savings: Double?
 
-        enum CodingKeys: String, CodingKey { case date, total }
+        enum CodingKeys: String, CodingKey { case date, total, savings }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             date = c.lenient(String.self, .date) ?? ""
             total = c.lenient(Double.self, .total)
+            savings = c.lenient(Double.self, .savings)
         }
     }
 
@@ -685,6 +688,13 @@ struct Snapshot: Decodable {
             case "無紀錄": return "尚無扣款紀錄"
             default: return nil
             }
+        }
+
+        /// 列上的「待核對」標籤與各處「待核對 N 項」共用：
+        /// 還沒扣、也沒有任何扣款紀錄的新項目不算待核對（展開明細仍寫 mismatchLabel 的原句）
+        var reviewLabel: String? {
+            if !paid && check == "無紀錄" { return nil }
+            return mismatchLabel
         }
 
         enum CodingKeys: String, CodingKey {

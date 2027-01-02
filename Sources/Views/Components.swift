@@ -43,7 +43,9 @@ enum Theme {
     static let today = Color("mt_today")
     /// 只用於已存、旗子
     static let save = Color("mt_save")
-    /// 「多扣 N」標籤的底與字
+    /// 需要處理的標籤（待核對）淺藍字；標籤請用 `.specTag(.strong)`
+    static let tagText = Color("mt_tag_text")
+    /// 舊的淡紫色與其深色字（新標籤不用）
     static let diff = Color("mt_diff")
     static let onDiff = Color("mt_on_diff")
     /// 「日期晚 N 日」
@@ -76,16 +78,160 @@ enum Theme {
     }
 }
 
+/// v23 共用規格。字級用法：`Text(...).specFont(.sectionTitle)`（字重、圓體、系統字級放大都包好）。
+/// 需要 Font 值時（例如 NumberText）在 View 裡宣告 `@ScaledMetric(relativeTo: .title) private var size: CGFloat = Spec.amountSize`，
+/// 再傳 `.mtNumber(size: size)`。
+enum Spec {
+    /// 頁面大標題（粗）
+    static let pageTitleSize: CGFloat = 30
+    /// 區塊標題／捲動後標題（中粗）
+    static let sectionTitleSize: CGFloat = 17
+    /// 首頁餘額（粗，圓體數字）
+    static let homeBalanceSize: CGFloat = 38
+    /// 主要金額（粗，圓體數字）
+    static let amountSize: CGFloat = 32
+    /// 列表金額（中粗，圓體數字）
+    static let rowAmountSize: CGFloat = 17
+    /// 補充文字（一般）
+    static let noteSize: CGFloat = 13
+
+    /// 大卡圓角：`RoundedRectangle(cornerRadius: Spec.cardRadius, style: .continuous)`
+    static let cardRadius: CGFloat = 20
+    /// 小卡圓角
+    static let smallCardRadius: CGFloat = 16
+    /// 大卡內距：`.padding(Spec.cardPadding)`
+    static let cardPadding: CGFloat = 16
+    /// 小卡內距
+    static let smallCardPadding: CGFloat = 12
+    /// 卡片之間的間距：`VStack(spacing: Spec.cardGap)`
+    static let cardGap: CGFloat = 12
+
+    /// 標籤字級（用 `.specTag(_:)` 就會套到）
+    static let tagSize: CGFloat = 12
+    /// 標籤圓角
+    static let tagRadius: CGFloat = 10
+    /// 分段切換高度（SegmentedPill 已套用）
+    static let segmentHeight: CGFloat = 44
+    /// 卡片之間不想被看成資料線時的浪線亮度：`AuroraBackground(waveOpacity: Spec.dimmedWaveOpacity)`
+    static let dimmedWaveOpacity: Double = 0.2
+}
+
+/// 字級層級。用法：`.specFont(.rowAmount)`
+enum SpecText {
+    case pageTitle, sectionTitle, homeBalance, amount, rowAmount, note
+
+    var size: CGFloat {
+        switch self {
+        case .pageTitle: return Spec.pageTitleSize
+        case .sectionTitle: return Spec.sectionTitleSize
+        case .homeBalance: return Spec.homeBalanceSize
+        case .amount: return Spec.amountSize
+        case .rowAmount: return Spec.rowAmountSize
+        case .note: return Spec.noteSize
+        }
+    }
+
+    var weight: Font.Weight {
+        switch self {
+        case .pageTitle, .homeBalance, .amount: return .bold
+        case .sectionTitle, .rowAmount: return .semibold
+        case .note: return .regular
+        }
+    }
+
+    /// 金額層級用圓體等寬數字
+    var isNumber: Bool {
+        switch self {
+        case .homeBalance, .amount, .rowAmount: return true
+        case .pageTitle, .sectionTitle, .note: return false
+        }
+    }
+
+    var textStyle: Font.TextStyle {
+        switch self {
+        case .pageTitle, .homeBalance, .amount: return .title
+        case .sectionTitle, .rowAmount: return .body
+        case .note: return .footnote
+        }
+    }
+}
+
+/// `.specFont(_:)` 的實作：照層級取字級，跟著系統字級放大
+struct SpecFont: ViewModifier {
+    private let level: SpecText
+    @ScaledMetric private var size: CGFloat
+
+    init(_ level: SpecText) {
+        self.level = level
+        self._size = ScaledMetric(wrappedValue: level.size, relativeTo: level.textStyle)
+    }
+
+    func body(content: Content) -> some View {
+        let font: Font = level.isNumber
+            ? Font.mtNumber(size: size, weight: level.weight)
+            : Font.system(size: size, weight: level.weight)
+        return content.font(font)
+    }
+}
+
+/// 標籤深淺：quiet 僅供參考（估計）、normal 一般分類、strong 需要處理（待核對）
+enum TagTone {
+    case quiet, normal, strong
+
+    var fill: Color {
+        switch self {
+        case .quiet: return Theme.accent.opacity(0.10)
+        case .normal: return Theme.accent.opacity(0.18)
+        case .strong: return Theme.accent.opacity(0.30)
+        }
+    }
+
+    var ink: Color {
+        switch self {
+        case .quiet: return Theme.text2
+        case .normal: return Theme.text
+        case .strong: return Theme.tagText
+        }
+    }
+}
+
+/// `.specTag(_:)` 的實作：字 12、圓角 10、只靠底色深淺分狀態，不加框線
+struct SpecTag: ViewModifier {
+    let tone: TagTone
+    @ScaledMetric(relativeTo: .caption) private var size: CGFloat = Spec.tagSize
+
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(tone.ink)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(tone.fill, in: RoundedRectangle(cornerRadius: Spec.tagRadius, style: .continuous))
+            .fixedSize()
+    }
+}
+
 extension View {
+    /// 套共用字級層級：`Text("標題").specFont(.sectionTitle)`
+    func specFont(_ level: SpecText) -> some View {
+        return modifier(SpecFont(level))
+    }
+
+    /// 套共用標籤樣式：`Text("估計").specTag(.quiet)`
+    func specTag(_ tone: TagTone) -> some View {
+        return modifier(SpecTag(tone: tone))
+    }
+
     /// v6 卡片：圓角 20、比底色高一階、細框線，無陰影無漸層
     func mtCard(vertical: CGFloat = 16) -> some View {
         self
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Spec.cardPadding)
             .padding(.vertical, vertical)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: Spec.cardRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: Spec.cardRadius, style: .continuous)
                     .stroke(Theme.line, lineWidth: 1)
             )
     }
@@ -163,7 +309,7 @@ struct AnimatedBar: View {
         if reduceMotion {
             shown = ratio
         } else {
-            withAnimation(.easeOut(duration: 0.7)) { shown = ratio }
+            withAnimation(Motion.ringProgress) { shown = ratio }
         }
     }
 }
@@ -269,34 +415,29 @@ struct AmountRow: View {
     }
 }
 
-/// 2～4 字類型標籤膠囊：1pt line 色框、無底色（DESIGN_v2 第 7 節）
+/// 2～4 字類型標籤。用法：`TagCapsule(text: "年繳")`
 struct TagCapsule: View {
     let text: String
 
     var body: some View {
-        Text(text)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(Theme.text)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .overlay(
-                Capsule().stroke(Theme.line, lineWidth: 1)
-            )
+        Text(text).specTag(.normal)
     }
 }
 
-/// 狀態標籤：底色＝狀態色 15%，字＝狀態色
+/// 預算狀態標籤，狀態越嚴重底色越深。用法：`StatusCapsule(status: .warn)`
 struct StatusCapsule: View {
     let status: BudgetStatus
 
     var body: some View {
-        Text(Palette.label(for: status))
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(Palette.color(for: status))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .background(Palette.color(for: status).opacity(0.15))
-            .clipShape(Capsule())
+        Text(Palette.label(for: status)).specTag(tone)
+    }
+
+    private var tone: TagTone {
+        switch status {
+        case .ok: return .quiet
+        case .warn: return .normal
+        case .over: return .strong
+        }
     }
 }
 
@@ -434,13 +575,24 @@ struct PhoneEntryLines<Amount: View>: View {
 
 // MARK: - 首頁零件
 
-/// 數值改變時的共同曲線（0.6 秒）
+/// 全 App 動畫時間只有四種：金額更新 0.18、分段切換 0.2、圖表切換 0.25、進度環 0.35 秒。
+/// 用法：`.animation(reduceMotion ? nil : Motion.chartSwitch, value: mode)`
 enum Motion {
-    static let valueChange: Animation = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.6)
-    /// 首頁大字切換的逐位滾動
-    static let roll: Animation = Animation.timingCurve(0.2, 0.85, 0.25, 1, duration: 0.45)
-    /// 雙數字互換（尾端略微回彈）
-    static let swap: Animation = Animation.timingCurve(0.2, 0.9, 0.25, 1.08, duration: 0.45)
+    /// 金額數字更新
+    static let amountUpdate: Animation = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.18)
+    /// 分段切換、展開收合
+    static let segmentSwitch: Animation = Animation.easeInOut(duration: 0.2)
+    /// 圖表換資料
+    static let chartSwitch: Animation = Animation.easeInOut(duration: 0.25)
+    /// 進度環、進度條長出來
+    static let ringProgress: Animation = Animation.easeOut(duration: 0.35)
+
+    /// NumberText 的預設曲線（同 amountUpdate）
+    static let valueChange: Animation = amountUpdate
+    /// 首頁大字切換的逐位滾動（跟著分段切換）
+    static let roll: Animation = Animation.timingCurve(0.2, 0.85, 0.25, 1, duration: 0.2)
+    /// 雙數字互換（尾端略微回彈；跟著分段切換）
+    static let swap: Animation = Animation.timingCurve(0.2, 0.9, 0.25, 1.08, duration: 0.2)
 }
 
 /// 金額文字：第一次出現就是最終值；只有值改變時才由舊值過渡到新值。nil 顯示「—」
@@ -474,7 +626,7 @@ struct RiseIn: ViewModifier {
             .opacity(shown ? 1 : 0)
             .offset(y: shown || reduceMotion ? 0 : 12)
             .onAppear {
-                let rise: Animation = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.45).delay(delay)
+                let rise: Animation = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.35).delay(delay)
                 let fade: Animation = Animation.linear(duration: 0.2)
                 withAnimation(reduceMotion ? fade : rise) { shown = true }
             }
@@ -604,17 +756,20 @@ private struct AuroraFill<S: Shape>: View {
 }
 
 /// 靜態極光背景（透明底，放在 Theme.bg 之上）。`shift` 改變時兩片光幕橫移一次；減少動態效果時完全不動。
+/// `waveOpacity` 是浪線亮度（預設 1）；支出頁用 `AuroraBackground(fadeTop: true, waveOpacity: Spec.dimmedWaveOpacity)`
 struct AuroraBackground: View {
     var shift: Bool
     var showsWave: Bool
     /// 固定扣款頁：上緣淡出，不碰到分段切換
     var fadeTop: Bool
+    var waveOpacity: Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(shift: Bool = false, showsWave: Bool = true, fadeTop: Bool = false) {
+    init(shift: Bool = false, showsWave: Bool = true, fadeTop: Bool = false, waveOpacity: Double = 1) {
         self.shift = shift
         self.showsWave = showsWave
         self.fadeTop = fadeTop
+        self.waveOpacity = waveOpacity
     }
 
     var body: some View {
@@ -644,12 +799,14 @@ struct AuroraBackground: View {
                 )
                 .blur(radius: 9)
                 if showsWave {
-                    WaveDivider(viewBox: auroraViewBox).stroke(Theme.wave, lineWidth: 2.5)
+                    WaveDivider(viewBox: auroraViewBox)
+                        .stroke(Theme.wave, lineWidth: 2.5)
+                        .opacity(waveOpacity)
                 }
             }
             .offset(x: moved ? 22 : 0)
         }
-        .animation(reduceMotion ? nil : Animation.easeInOut(duration: 0.6), value: shift)
+        .animation(reduceMotion ? nil : Motion.segmentSwitch, value: shift)
         .clipped()
         .mask(
             LinearGradient(
@@ -666,11 +823,13 @@ struct AuroraBackground: View {
     }
 }
 
-/// 兩或三段的分段切換。`.glass` 用在首頁極光上（寬度隨內容），`.solid` 用在固定扣款頁（撐滿）。
+/// 兩或三段的分段切換，高 44、選取＝淺藍底。`.glass` 用在首頁極光上（寬度隨內容），`.solid` 撐滿整列。
+/// 次要切換（底線式、無底框、寬度隨內容）：`SegmentedPill(titles: ["單日", "單週", "單月"], selection: $tab, style: .underline, label: "範圍")`
 struct SegmentedPill: View {
     enum Style {
         case glass
         case solid
+        case underline
     }
 
     let titles: [String]
@@ -695,8 +854,14 @@ struct SegmentedPill: View {
     private var inset: CGFloat { return style == .glass ? 2 : 4 }
 
     var body: some View {
-        // 大字級橫排放不下，改上下排
-        let stacked: Bool = dynamicTypeSize.isAccessibilitySize
+        // 大字級橫排放不下，改上下排（底線式的字短，維持橫排）
+        let plain: Bool = style == .underline
+        let stacked: Bool = dynamicTypeSize.isAccessibilitySize && !plain
+        // 橫排時外框不加上下留白，整個控制項才是 44 高、每段可點範圍也是 44
+        let edge: CGFloat = stacked ? inset : 0
+        let side: CGFloat = plain ? 0 : inset
+        let track: Color = plain ? Color.clear : (style == .glass ? Theme.bg.opacity(0.55) : Color("mt_seg_track"))
+        let border: Color = plain ? Color.clear : (style == .glass ? Color.white.opacity(0.16) : Color("mt_seg_edge"))
         let layout: AnyLayout = stacked
             ? AnyLayout(VStackLayout(spacing: inset))
             : AnyLayout(HStackLayout(spacing: inset))
@@ -708,40 +873,50 @@ struct SegmentedPill: View {
         // 選中底是單獨一層、墊在所有文字下面，滑動時不會蓋到別段的字
         .background {
             indicator
+                .padding(.vertical, stacked || plain ? 0 : inset)
                 .id(reduceMotion ? selection : -1)
                 .transition(.opacity)
                 .matchedGeometryEffect(id: selection, in: space, isSource: false)
         }
-        .padding(inset)
-        .background(
-            style == .glass ? Theme.bg.opacity(0.55) : Color("mt_seg_track"),
-            in: RoundedRectangle(cornerRadius: 22 + inset)
-        )
+        .padding(.horizontal, side)
+        .padding(.vertical, edge)
+        .background(track, in: RoundedRectangle(cornerRadius: 22 + edge))
         .overlay(
-            RoundedRectangle(cornerRadius: 22 + inset)
-                .strokeBorder(style == .glass ? Color.white.opacity(0.16) : Color("mt_seg_edge"), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 22 + edge)
+                .strokeBorder(border, lineWidth: 1)
         )
-        .animation(Animation.easeInOut(duration: 0.25), value: selection)
+        .animation(reduceMotion ? nil : Motion.segmentSwitch, value: selection)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }
 
+    @ViewBuilder
     private var indicator: some View {
-        RoundedRectangle(cornerRadius: 22)
-            .fill(style == .glass ? Theme.accent.opacity(0.26) : Color("mt_seg_on"))
-            .overlay(
-                RoundedRectangle(cornerRadius: 22)
-                    .strokeBorder(
-                        style == .glass ? Theme.accent : Color("mt_seg_on_edge"),
-                        lineWidth: style == .glass ? 1.5 : 1
-                    )
-            )
+        if style == .underline {
+            Capsule()
+                .fill(Theme.accent)
+                .frame(height: 2)
+                .padding(.horizontal, 10)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+        } else {
+            RoundedRectangle(cornerRadius: 22)
+                .fill(style == .glass ? Theme.accent.opacity(0.26) : Color("mt_seg_on"))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22)
+                        .strokeBorder(
+                            style == .glass ? Theme.accent : Color("mt_seg_on_edge"),
+                            lineWidth: style == .glass ? 1.5 : 1
+                        )
+                )
+        }
     }
 
     private func segment(_ index: Int, fill: Bool) -> some View {
         let selected: Bool = index == selection
-        let strong: Font.Weight = style == .glass ? .bold : .heavy
-        let ink: Color = selected ? (style == .glass ? Theme.text : Theme.onAccent) : Theme.text2
+        let strong: Font.Weight = style == .solid ? .heavy : .bold
+        let ink: Color = selected ? Theme.text : Theme.text2
+        let padding: CGFloat = style == .glass ? 16 : (style == .underline ? 10 : 6)
+        let minWidth: CGFloat? = style == .underline ? 44 : nil
         return Button(action: { selection = index }) {
             ZStack {
                 // 先用粗體佔位，選中變粗時寬度不跳
@@ -753,8 +928,8 @@ struct SegmentedPill: View {
             }
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            .padding(.horizontal, style == .glass ? 16 : 6)
-            .frame(maxWidth: fill ? CGFloat.infinity : nil, minHeight: 44)
+            .padding(.horizontal, padding)
+            .frame(minWidth: minWidth, maxWidth: fill ? CGFloat.infinity : nil, minHeight: Spec.segmentHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -773,44 +948,29 @@ struct SegmentedPill: View {
     }
 }
 
-/// 「多扣 N／少扣 N」實心淡紫標籤。difference＝實扣減設定，正數是多扣
+/// 需要處理的標籤。用法：`DiffTag(difference: 30)` 顯示「多扣 30」；`DiffTag(text: "待核對")` 顯示指定的字
 struct DiffTag: View {
     let difference: Double
-    @ScaledMetric(relativeTo: .subheadline) private var fontSize: CGFloat = 15
+    let text: String?
 
-    init(difference: Double) {
+    init(difference: Double = 0, text: String? = nil) {
         self.difference = difference
+        self.text = text
     }
 
     var body: some View {
-        Text((difference < 0 ? "少扣 " : "多扣 ") + Formats.money(abs(difference)))
-            .font(.mtNumber(size: fontSize, weight: .heavy))
-            .foregroundStyle(Theme.onDiff)
-            .lineLimit(1)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 2)
-            .background(Theme.diff, in: Capsule())
-            .fixedSize()
+        let shown: String = text ?? ((difference < 0 ? "少扣 " : "多扣 ") + Formats.money(abs(difference)))
+        return Text(shown)
+            .monospacedDigit()
+            .specTag(.strong)
     }
 }
 
-/// 低調的「估計」標籤
+/// 低調的「估計」標籤。用法：`EstimateTag()`
 struct EstimateTag: View {
-    @ScaledMetric(relativeTo: .subheadline) private var fontSize: CGFloat = 14
-
     init() {}
 
     var body: some View {
-        Text("估計")
-            .font(.system(size: fontSize, weight: .bold))
-            .foregroundStyle(Theme.text2)
-            .lineLimit(1)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 2)
-            .background(
-                Color(.sRGB, red: 160.0 / 255, green: 178.0 / 255, blue: 230.0 / 255, opacity: 0.16),
-                in: Capsule()
-            )
-            .fixedSize()
+        Text("估計").specTag(.quiet)
     }
 }

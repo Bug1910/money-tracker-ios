@@ -75,6 +75,12 @@ struct AddCardPaymentIntent: AppIntent {
 struct MoneyTrackerShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
+            intent: AddEntryIntent(),
+            phrases: ["用\(.applicationName)記帳", "\(.applicationName)記帳"],
+            shortTitle: "記帳",
+            systemImageName: "plus.circle"
+        )
+        AppShortcut(
             intent: AddCardPaymentIntent(),
             phrases: ["用\(.applicationName)新增刷卡紀錄"],
             shortTitle: "新增刷卡紀錄",

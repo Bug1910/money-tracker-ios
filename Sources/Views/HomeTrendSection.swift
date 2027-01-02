@@ -12,7 +12,7 @@ struct HomeTrendSection: View {
     @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 18
     @ScaledMetric(relativeTo: .footnote) private var noteSize: CGFloat = 13
     @ScaledMetric(relativeTo: .caption) private var axisSize: CGFloat = 12
-    @ScaledMetric(relativeTo: .title3) private var numberSize: CGFloat = 21
+    @ScaledMetric(relativeTo: .body) private var numberSize: CGFloat = Spec.rowAmountSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -66,7 +66,7 @@ struct HomeTrendSection: View {
         GeometryReader { (proxy: GeometryProxy) in
             plot(in: proxy.size)
         }
-        .frame(height: 132)
+        .frame(height: 112)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("月初至" + trend.lastLabel + trend.name + "走勢，由 " + Formats.money(trend.first) + " 元至 " + Formats.money(trend.current) + " 元")
     }
@@ -74,17 +74,13 @@ struct HomeTrendSection: View {
     /// 每一天的座標；只有一天時畫在右端
     private func coordinates(in size: CGSize) -> [CGPoint] {
         let values: [Double] = trend.points.map { $0.value }
-        let low: Double = values.min() ?? 0
-        let high: Double = values.max() ?? 0
-        let pad: Double = max((high - low) * 0.15, 1)
-        let bottom: Double = low - pad
-        let span: Double = high + pad - bottom
+        let scale: (bottom: Double, span: Double) = HomeAxis.range(values: values, current: trend.current, padding: 0.15)
         // 左右各留 5，端點圓點才不會被切
         let width: CGFloat = max(size.width - 10, 0)
         var list: [CGPoint] = []
         for (index, value) in values.enumerated() {
             let ratio: CGFloat = values.count > 1 ? CGFloat(index) / CGFloat(values.count - 1) : 1
-            let y: CGFloat = size.height * CGFloat(1 - (value - bottom) / span)
+            let y: CGFloat = size.height * CGFloat(1 - (value - scale.bottom) / scale.span)
             list.append(CGPoint(x: 5 + ratio * width, y: y))
         }
         return list

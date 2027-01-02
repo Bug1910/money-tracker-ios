@@ -1,5 +1,5 @@
 // 角色：分類明細的「整理員」。給它快照、手機記帳、月份、分類名，挑出這個月這一類的每一筆，
-// 新的排前面；還沒被電腦配對的手機記帳另外放一組（不加進合計）。只有純資料，不讀不寫任何檔案。
+// 新的排前面；還沒被電腦配對的手機記帳另外放一組（算進頁首金額）。只有純資料，不讀不寫任何檔案。
 import Foundation
 
 /// 支出頁點了哪一列
@@ -43,6 +43,13 @@ struct CategoryDetail {
     /// 會等到對帳的只有大於 0 的筆；退款與金額待補的筆電腦端不收，算進去提示永遠不會消失
     var awaitingCount: Int {
         return phone.filter { (e: Entry) -> Bool in e.amount > 0 }.count
+    }
+
+    /// 頁首金額：快照的分類金額加上手機記帳（金額待補不算，退款照扣），跟支出頁那一列同一個數字
+    var totalAmount: Double? {
+        let counted: [Entry] = phone.filter { (e: Entry) -> Bool in !e.isAmountMissing }
+        if categoryAmount == nil && counted.isEmpty { return nil }
+        return counted.reduce(categoryAmount ?? 0) { (sum: Double, e: Entry) -> Double in sum + e.amount }
     }
 
     var itemsTotal: Double {
